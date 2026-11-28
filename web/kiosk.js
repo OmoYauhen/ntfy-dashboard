@@ -8,9 +8,6 @@ const PAST_DAYS = 10;
 const FUTURE_DAYS = 60;
 const REFRESH_MS = 5 * 60 * 1000;
 const IDLE_MS = 2 * 60 * 1000;
-const WAKE_MS = 60 * 1000;
-const NIGHT_FROM = 22;
-const NIGHT_TO = 6;
 const STALE_SYNC_MS = 2 * 3600 * 1000;
 /// Usual start of each meal (hours); the card stays "up next" until 90 min after it starts.
 const MEAL_HOURS = { BREAKFAST: 6.5, "SECOND-BREAKFAST": 10, LUNCH: 13, TEA: 16, DINNER: 18.5 };
@@ -100,9 +97,6 @@ function renderClock() {
   const now = new Date();
   $("time").textContent = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   $("date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  const h = now.getHours();
-  const night = (h >= NIGHT_FROM || h < NIGHT_TO) && Date.now() - state.lastTouch > WAKE_MS;
-  document.body.classList.toggle("night", night);
 }
 
 function renderSummary(day) {
@@ -406,12 +400,7 @@ function feedbackForm(meal) {
 // ---------- wiring ----------
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
-document.addEventListener("pointerdown", () => {
-  state.lastTouch = Date.now();
-  if (document.body.classList.contains("night")) renderClock();
-}, true);
-// Swallow the touch that wakes the screen at night, so it doesn't also press a button.
-$("night").addEventListener("click", (e) => { e.stopPropagation(); document.body.classList.remove("night"); });
+document.addEventListener("pointerdown", () => { state.lastTouch = Date.now(); }, true);
 
 setInterval(() => {
   renderClock();

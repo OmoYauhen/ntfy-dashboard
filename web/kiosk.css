@@ -225,10 +225,6 @@ main { min-height: 0; padding: .6rem 3rem 0; position: relative; }
 }
 #toast.error { border-color: var(--danger); color: var(--danger); }
 
-/* Late evening: dim the whole screen so it doesn't light up the kitchen. Any touch wakes it. */
-#night { position: fixed; inset: 0; z-index: 30; background: #000; opacity: 0; pointer-events: none; transition: opacity 3s; }
-body.night #night { opacity: .72; pointer-events: auto; }
-
 @media (prefers-reduced-motion: reduce) {
   .meal-card.next img, .sheet-photo img { animation: none; }
 }

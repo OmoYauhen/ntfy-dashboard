@@ -177,8 +177,8 @@ any 16:9 resolution, and never scrolls except in the rating list.
   Polish phrases (*Pyszne!*, *Za słone*, …) or free text. The tab badge counts meals still waiting for
   a rating while NTFY's rating window is open.
 - Tapping any meal opens its photo, nutrition, allergens and ingredients.
-- It goes back to Today after 2 minutes without touch, reloads every 5 minutes, and dims from 22:00 to
-  6:00 (a touch wakes it).
+- It goes back to Today after 2 minutes without touch and reloads every 5 minutes. It never dims
+  itself; screen brightness and sleep are left to the tablet.
 
 | Upcoming | Rate | Details |
 |---|---|---|
