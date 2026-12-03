@@ -1,6 +1,8 @@
-//! Read-only JSON API for assistants and scripts (`/api/v1/*`, spec at `/api`). Everything comes
-//! from the local archive, so past days NTFY no longer returns are included; it is refreshed hourly
-//! (see `last_sync` in `/api/v1/status`, and `POST /api/sync` to refresh now).
+//! JSON API for assistants and scripts (`/api/v1/*`, spec at `/api`). Everything is read from the
+//! local archive, so past days NTFY no longer returns are included; it is refreshed hourly (see
+//! `last_sync` in `/api/v1/status`, and `POST /api/sync` to refresh now). The only write is choosing
+//! a dish for a meal that can still be changed. The MCP server (`mcp.rs`) exposes the same functions
+//! as tools.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -14,33 +16,37 @@ use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::db::ArchivedMeal;
+use crate::db::{ArchivedMeal, DishHistory};
 use crate::{AppError, Shared, archive};
 
 pub const OPENAPI: &str = include_str!("openapi.json");
 /// Longest range one request may ask for.
 const MAX_RANGE_DAYS: i64 = 400;
-const DEFAULT_PAST_DAYS: u64 = 7;
-const DEFAULT_FUTURE_DAYS: u64 = 14;
+pub const DEFAULT_PAST_DAYS: u64 = 7;
+pub const DEFAULT_FUTURE_DAYS: u64 = 14;
 const TOP_DISHES: usize = 10;
 
 pub async fn spec() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], OPENAPI)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct RangeQuery {
-    from: Option<String>,
-    to: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
     #[serde(default)]
-    alternatives: bool,
+    pub alternatives: bool,
 }
 
 fn bad_request(message: String) -> AppError {
     AppError::new(StatusCode::BAD_REQUEST, &message)
 }
 
-fn parse_date(value: &str, name: &str) -> Result<NaiveDate, AppError> {
+fn not_found(message: String) -> AppError {
+    AppError::new(StatusCode::NOT_FOUND, &message)
+}
+
+pub fn parse_date(value: &str, name: &str) -> Result<NaiveDate, AppError> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| bad_request(format!("{name} must be YYYY-MM-DD, got {value:?}")))
 }
 
@@ -62,7 +68,7 @@ fn range(q: &RangeQuery, default_from: NaiveDate, default_to: NaiveDate) -> Resu
 }
 
 /// Absolute base URL as the client sees it (behind nginx: Host + X-Forwarded-Proto).
-fn base_url(headers: &HeaderMap) -> String {
+pub fn base_url(headers: &HeaderMap) -> String {
     let get = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let host = get(header::HOST).unwrap_or_else(|| "localhost".to_string());
     let scheme = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
@@ -82,8 +88,21 @@ fn main_image(p: &Value) -> Option<&str> {
     images.iter().find(|i| i["type"] == "MAIN").or(images.first())?["id"].as_str()
 }
 
-/// The compact dish shape used in day listings.
-fn dish_summary(p: &Value, base: &str) -> Value {
+/// What the formatting of dishes needs besides the dish itself.
+struct Ctx<'a> {
+    base: &'a str,
+    /// Past meals per configurable product (same dish, any calorie size).
+    history: &'a HashMap<u64, DishHistory>,
+}
+
+/// Dishes eaten before today count as history.
+fn dish_history(db: &crate::db::Db) -> Result<HashMap<u64, DishHistory>, AppError> {
+    Ok(db.dish_history(&(today() - chrono::Days::new(1)).to_string())?)
+}
+
+/// The compact dish shape used in day listings, with the user's history of the dish.
+fn dish_summary(p: &Value, ctx: &Ctx) -> Value {
+    let history = p["default_configurable_product_id"].as_u64().and_then(|id| ctx.history.get(&id));
     json!({
         "id": p["id"],
         "name": p["name"],
@@ -97,7 +116,10 @@ fn dish_summary(p: &Value, base: &str) -> Value {
         "weight_g": p["weight"],
         "allergens": tag_values(&p["allergens"]),
         "ntfy_rating": p["rating"],
-        "image_url": main_image(p).map(|id| format!("{base}/img/{id}?r=MEDIUM-RETINA")),
+        "times_eaten": history.map_or(0, |h| h.eaten),
+        "last_eaten": history.and_then(|h| h.last_eaten.clone()),
+        "your_avg_rating": history.and_then(|h| h.your_rating).map(|r| round(r, 1)),
+        "image_url": main_image(p).map(|id| format!("{}/img/{id}?r=MEDIUM-RETINA", ctx.base)),
     })
 }
 
@@ -141,9 +163,14 @@ fn totals(meals: &[&ArchivedMeal], products: &HashMap<u64, Value>) -> Value {
     })
 }
 
-fn day_json(date: NaiveDate, meals: &[&ArchivedMeal], products: &HashMap<u64, Value>, alternatives: bool, base: &str) -> Value {
+/// The change deadline of a meal's delivery, if it's still open.
+fn change_deadline(meal: &ArchivedMeal) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    meal.delivery["products_change_to"].as_str().and_then(crate::model::parse_api_time)
+}
+
+fn day_json(date: NaiveDate, meals: &[&ArchivedMeal], products: &HashMap<u64, Value>, alternatives: bool, ctx: &Ctx) -> Value {
     let delivery = &meals[0].delivery;
-    let deadline = delivery["products_change_to"].as_str().and_then(crate::model::parse_api_time);
+    let deadline = change_deadline(meals[0]);
     let menu_from = delivery["show_menu_from"].as_str().and_then(crate::model::parse_api_time);
     let rate_from = delivery["rate_from"].as_str().and_then(crate::model::parse_api_time);
     let rate_to = delivery["rate_to"].as_str().and_then(crate::model::parse_api_time);
@@ -159,7 +186,7 @@ fn day_json(date: NaiveDate, meals: &[&ArchivedMeal], products: &HashMap<u64, Va
                 "status": m.status,
                 "chosen_by_user": m.user_selected,
                 "diet_id": m.delivery_diet_id,
-                "dish": m.product_id.and_then(|id| products.get(&id)).map(|p| dish_summary(p, base)),
+                "dish": m.product_id.and_then(|id| products.get(&id)).map(|p| dish_summary(p, ctx)),
                 "price_pln": m.price,
                 "your_rating": m.rating,
                 "your_comment": m.rating_comment,
@@ -169,7 +196,7 @@ fn day_json(date: NaiveDate, meals: &[&ArchivedMeal], products: &HashMap<u64, Va
                     .alternative_ids
                     .iter()
                     .filter_map(|id| products.get(id))
-                    .map(|p| dish_summary(p, base))
+                    .map(|p| dish_summary(p, ctx))
                     .collect();
             }
             meal
@@ -200,21 +227,25 @@ fn load_days(state: &Shared, from: NaiveDate, to: NaiveDate, alternatives: bool,
     ids.sort_unstable();
     ids.dedup();
     let products = db.products(&ids)?;
+    let history = dish_history(&db)?;
+    let ctx = Ctx { base, history: &history };
     let mut by_date: BTreeMap<String, Vec<&ArchivedMeal>> = BTreeMap::new();
     for m in &meals {
         by_date.entry(m.date.clone()).or_default().push(m);
     }
     by_date
         .iter()
-        .map(|(date, meals)| Ok(day_json(parse_date(date, "date")?, meals, &products, alternatives, base)))
+        .map(|(date, meals)| Ok(day_json(parse_date(date, "date")?, meals, &products, alternatives, &ctx)))
         .collect()
 }
 
-pub async fn status(State(state): State<Shared>) -> Result<Json<Value>, AppError> {
+// ---------- operations shared by the REST handlers and the MCP tools ----------
+
+pub fn status_json(state: &Shared) -> Result<Value, AppError> {
     let account = state.account.lock().unwrap().clone();
     let login_error = state.login_error.lock().unwrap().clone();
-    let archive = archive(&state).ok().map(|db| db.status()).transpose()?;
-    Ok(Json(json!({
+    let archive = archive(state).ok().map(|db| db.status()).transpose()?;
+    Ok(json!({
         "connected_to_ntfy": account.is_some(),
         "account": account.map(|a| json!({ "first_name": a.first_name, "user_id": a.user_id })),
         "login_error": login_error,
@@ -222,34 +253,65 @@ pub async fn status(State(state): State<Shared>) -> Result<Json<Value>, AppError
         "archive": archive,
         "notes": "Data comes from the local archive, synced with NTFY hourly (POST /api/sync forces a sync). \
                   NTFY itself only keeps about 3 past days; older days exist only here.",
-    })))
+    }))
 }
 
-pub async fn days(State(state): State<Shared>, headers: HeaderMap, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
+pub fn days_json(state: &Shared, q: &RangeQuery, base: &str) -> Result<Value, AppError> {
     let t = today();
-    let (from, to) = range(&q, t - chrono::Days::new(DEFAULT_PAST_DAYS), t + chrono::Days::new(DEFAULT_FUTURE_DAYS))?;
-    let days = load_days(&state, from, to, q.alternatives, &base_url(&headers))?;
-    Ok(Json(json!({ "from": from.to_string(), "to": to.to_string(), "days": days })))
+    let (from, to) = range(q, t - chrono::Days::new(DEFAULT_PAST_DAYS), t + chrono::Days::new(DEFAULT_FUTURE_DAYS))?;
+    let days = load_days(state, from, to, q.alternatives, base)?;
+    Ok(json!({ "from": from.to_string(), "to": to.to_string(), "days": days }))
 }
 
-pub async fn day(State(state): State<Shared>, headers: HeaderMap, Path(date): Path<String>) -> Result<Json<Value>, AppError> {
-    let date = parse_date(&date, "date")?;
-    load_days(&state, date, date, true, &base_url(&headers))?
-        .pop()
-        .map(Json)
-        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, &format!("no delivery on {date}")))
+pub fn day_json_for(state: &Shared, date: &str, base: &str) -> Result<Value, AppError> {
+    let date = parse_date(date, "date")?;
+    load_days(state, date, date, true, base)?.pop().ok_or_else(|| not_found(format!("no delivery on {date}")))
 }
 
-pub async fn dish(State(state): State<Shared>, headers: HeaderMap, Path(id): Path<u64>) -> Result<Json<Value>, AppError> {
-    let db = archive(&state)?;
-    let p = db
-        .products(&[id])?
-        .remove(&id)
-        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, &format!("no dish {id} in the archive")))?;
-    let history = p["default_configurable_product_id"]
-        .as_u64()
-        .and_then(|cid| db.dish_history(&today().to_string()).ok()?.remove(&cid));
-    let mut dish = dish_summary(&p, &base_url(&headers));
+/// Every meal that can still be changed: current dish, whether the user chose it, and how many
+/// options there are. The options themselves come from `day_json_for`.
+pub fn open_choices_json(state: &Shared, base: &str) -> Result<Value, AppError> {
+    let db = archive(state)?;
+    let t = today();
+    let last = db.status()?["last_day"].as_str().map(|d| parse_date(d, "last_day")).transpose()?.unwrap_or(t);
+    let days = load_days(state, t, last.max(t), true, base)?;
+    let open: Vec<Value> = days
+        .into_iter()
+        .filter(|d| d["can_change"] == true && d["menu_published"] == true)
+        .map(|d| {
+            let meals: Vec<Value> = d["meals"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| m["status"] != "CANCELED")
+                .map(|m| json!({
+                    "id": m["id"],
+                    "meal": m["meal"],
+                    "meal_key": m["meal_key"],
+                    "chosen_by_user": m["chosen_by_user"],
+                    "dish": { "id": m["dish"]["id"], "name": m["dish"]["name"], "kcal": m["dish"]["kcal"] },
+                    "options": m["alternatives"].as_array().map_or(0, Vec::len),
+                }))
+                .collect();
+            json!({
+                "date": d["date"],
+                "weekday": d["weekday"],
+                "can_change_until": d["can_change_until"],
+                "kcal": d["totals"]["kcal"],
+                "still_default": meals.iter().filter(|m| m["chosen_by_user"] == false).count(),
+                "meals": meals,
+            })
+        })
+        .collect();
+    let pending: usize = open.iter().filter_map(|d| d["still_default"].as_u64()).sum::<u64>() as usize;
+    Ok(json!({ "days": open, "meals_still_default": pending }))
+}
+
+pub fn dish_json(state: &Shared, id: u64, base: &str) -> Result<Value, AppError> {
+    let db = archive(state)?;
+    let p = db.products(&[id])?.remove(&id).ok_or_else(|| not_found(format!("no dish {id} in the archive")))?;
+    let history = dish_history(&db)?;
+    let mut dish = dish_summary(&p, &Ctx { base, history: &history });
     let extra = json!({
         "kj": p["kj"],
         "saturated_fat_g": p["saturated_fat"],
@@ -260,19 +322,16 @@ pub async fn dish(State(state): State<Shared>, headers: HeaderMap, Path(id): Pat
         "categories": p["categories"].as_array().into_iter().flatten()
             .filter_map(|c| c["value"].as_str()).collect::<Vec<_>>(),
         "same_dish_id": p["default_configurable_product_id"],
-        "your_history": history.map(|h| json!({
-            "times_eaten": h.eaten, "last_eaten": h.last_eaten, "your_avg_rating": h.your_rating,
-        })),
     });
     dish.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    Ok(Json(dish))
+    Ok(dish)
 }
 
-pub async fn stats(State(state): State<Shared>, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
-    let db = archive(&state)?;
+pub fn stats_json(state: &Shared, q: &RangeQuery) -> Result<Value, AppError> {
+    let db = archive(state)?;
     let first = db.status()?["first_day"].as_str().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
     let t = today();
-    let (from, to) = range(&q, first.unwrap_or(t).min(t), t)?;
+    let (from, to) = range(q, first.unwrap_or(t).min(t), t)?;
     let meals: Vec<ArchivedMeal> = db
         .meals_between(&from.to_string(), &to.to_string())?
         .into_iter()
@@ -298,7 +357,7 @@ pub async fn stats(State(state): State<Shared>, Query(q): Query<RangeQuery>) -> 
     top.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(&b.0)));
     let ratings: Vec<i64> = meals.iter().filter_map(|m| m.rating).collect();
 
-    Ok(Json(json!({
+    Ok(json!({
         "from": from.to_string(),
         "to": to.to_string(),
         "days": by_date.len(),
@@ -317,11 +376,11 @@ pub async fn stats(State(state): State<Shared>, Query(q): Query<RangeQuery>) -> 
             "times": count,
             "your_avg_rating": (!rs.is_empty()).then(|| round(rs.iter().sum::<i64>() as f64 / rs.len() as f64, 1)),
         })).collect::<Vec<_>>(),
-    })))
+    }))
 }
 
-pub async fn orders(State(state): State<Shared>) -> Result<Json<Value>, AppError> {
-    let db = archive(&state)?;
+pub fn orders_json(state: &Shared) -> Result<Value, AppError> {
+    let db = archive(state)?;
     let diets: Vec<Value> = db
         .diets()?
         .iter()
@@ -342,11 +401,99 @@ pub async fn orders(State(state): State<Shared>) -> Result<Json<Value>, AppError
             "discount_pln": o["discount_amount"], "total_pln": o["total_price_after_discount"],
         }))
         .collect();
-    Ok(Json(json!({ "diets": diets, "orders": orders })))
+    Ok(json!({ "diets": diets, "orders": orders }))
+}
+
+/// Checks that `dish_id` may be chosen for meal `meal_id` right now. Returns the meal and its delivery.
+pub fn check_choice(state: &Shared, meal_id: u64, dish_id: u64) -> Result<(ArchivedMeal, u64), AppError> {
+    if state.read_only {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "read-only mode: changes are not sent to NTFY"));
+    }
+    let db = archive(state)?;
+    let meal = db.meal(meal_id)?.ok_or_else(|| not_found(format!("no meal {meal_id} in the archive")))?;
+    let what = format!("{} on {}", meal.meal_name.as_deref().unwrap_or("this meal"), meal.date);
+    match change_deadline(&meal) {
+        Some(deadline) if deadline > chrono::Utc::now().fixed_offset() => {}
+        Some(deadline) => {
+            return Err(AppError::new(StatusCode::CONFLICT, &format!("{what} can no longer be changed (deadline was {})", deadline.to_rfc3339())));
+        }
+        None => return Err(AppError::new(StatusCode::CONFLICT, &format!("{what} can't be changed"))),
+    }
+    if meal.product_id != Some(dish_id) && !meal.alternative_ids.contains(&dish_id) {
+        return Err(bad_request(format!(
+            "dish {dish_id} is not an option for {what}; options are {:?}",
+            meal.alternative_ids
+        )));
+    }
+    let delivery_id = db.delivery_of(meal_id)?.ok_or_else(|| not_found(format!("no delivery for meal {meal_id}")))?;
+    Ok((meal, delivery_id))
+}
+
+/// Chooses `dish_id` for meal `meal_id` in NTFY (choosing the current dish confirms it).
+pub async fn choose_dish(state: &Shared, meal_id: u64, dish_id: u64, base: &str) -> Result<Value, AppError> {
+    let (meal, delivery_id) = check_choice(state, meal_id, dish_id)?;
+    state.client.change_item(delivery_id, meal_id, dish_id).await?;
+    let db = archive(state)?;
+    db.record_selection(meal_id, meal.product_id, dish_id)?;
+    println!("chose dish {dish_id} for meal {meal_id} via the API");
+    let dish = db.products(&[dish_id])?.remove(&dish_id);
+    let history = dish_history(&db)?;
+    Ok(json!({
+        "id": meal_id,
+        "date": meal.date,
+        "meal": meal.meal_name,
+        "chosen_by_user": true,
+        "previous_dish_id": meal.product_id,
+        "dish": dish.map(|p| dish_summary(&p, &Ctx { base, history: &history })),
+    }))
+}
+
+// ---------- REST handlers ----------
+
+pub async fn status(State(state): State<Shared>) -> Result<Json<Value>, AppError> {
+    Ok(Json(status_json(&state)?))
+}
+
+pub async fn days(State(state): State<Shared>, headers: HeaderMap, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
+    Ok(Json(days_json(&state, &q, &base_url(&headers))?))
+}
+
+pub async fn day(State(state): State<Shared>, headers: HeaderMap, Path(date): Path<String>) -> Result<Json<Value>, AppError> {
+    Ok(Json(day_json_for(&state, &date, &base_url(&headers))?))
+}
+
+pub async fn choices(State(state): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
+    Ok(Json(open_choices_json(&state, &base_url(&headers))?))
+}
+
+pub async fn dish(State(state): State<Shared>, headers: HeaderMap, Path(id): Path<u64>) -> Result<Json<Value>, AppError> {
+    Ok(Json(dish_json(&state, id, &base_url(&headers))?))
+}
+
+pub async fn stats(State(state): State<Shared>, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
+    Ok(Json(stats_json(&state, &q)?))
+}
+
+pub async fn orders(State(state): State<Shared>) -> Result<Json<Value>, AppError> {
+    Ok(Json(orders_json(&state)?))
+}
+
+#[derive(Deserialize)]
+pub struct ChooseRequest {
+    dish_id: u64,
+}
+
+pub async fn choose(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Json(req): Json<ChooseRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(choose_dish(&state, id, req.dish_id, &base_url(&headers)).await?))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
@@ -365,7 +512,7 @@ mod tests {
         }
     }
 
-    fn state_with_archive() -> Shared {
+    pub(crate) fn state_with_archive() -> Shared {
         let db = crate::db::Db::memory().unwrap();
         let product = |id: u64, name: &str, kcal: f64| json!({
             "id": id, "name": name, "calorific": kcal, "protein": 10.0, "carb": 20.0, "fat": 5.0,
@@ -439,6 +586,46 @@ mod tests {
 
         let without = load_days(&state, from, to, false, "http://ntfy.test").unwrap();
         assert!(without[1]["meals"][0].get("alternatives").is_none());
+    }
+
+    #[test]
+    fn dishes_carry_the_users_history() {
+        let state = state_with_archive();
+        let day = day_json_for(&state, "2999-01-05", "http://ntfy.test").unwrap();
+        let alternatives = day["meals"][0]["alternatives"].as_array().unwrap();
+        let owsianka = alternatives.iter().find(|d| d["name"] == "Owsianka").unwrap();
+        // Eaten (and rated 5) on 2020-01-02; the cancelled Omlet doesn't count.
+        assert_eq!((owsianka["times_eaten"].as_u64(), owsianka["last_eaten"].as_str()), (Some(1), Some("2020-01-02")));
+        assert_eq!(owsianka["your_avg_rating"], 5.0);
+        let omlet = alternatives.iter().find(|d| d["name"] == "Omlet").unwrap();
+        assert_eq!((omlet["times_eaten"].as_u64(), &omlet["last_eaten"]), (Some(0), &Value::Null));
+    }
+
+    #[test]
+    fn open_choices_list_changeable_meals_only() {
+        let choices = open_choices_json(&state_with_archive(), "http://ntfy.test").unwrap();
+        let days = choices["days"].as_array().unwrap();
+        assert_eq!(days.len(), 1, "the past day is locked");
+        assert_eq!(days[0]["date"], "2999-01-05");
+        let meal = &days[0]["meals"][0];
+        assert_eq!((meal["id"].as_u64(), meal["dish"]["name"].as_str(), meal["options"].as_u64()), (Some(20), Some("Omlet"), Some(2)));
+        assert_eq!(choices["meals_still_default"], 1);
+    }
+
+    #[test]
+    fn choices_are_checked_before_anything_is_sent() {
+        let state = state_with_archive();
+        let status = |r: Result<(ArchivedMeal, u64), AppError>| r.map(|_| StatusCode::OK).unwrap_or_else(|e| e.status);
+        assert_eq!(status(check_choice(&state, 99, 100)), StatusCode::NOT_FOUND);
+        assert_eq!(status(check_choice(&state, 10, 100)), StatusCode::CONFLICT, "2020 is past its deadline");
+        assert_eq!(status(check_choice(&state, 20, 555)), StatusCode::BAD_REQUEST, "not an option");
+        let (meal, delivery) = check_choice(&state, 20, 100).unwrap();
+        assert_eq!((meal.item_id, delivery), (20, 2));
+        assert!(check_choice(&state, 20, 101).is_ok(), "the current dish can be confirmed");
+
+        let mut read_only = Arc::try_unwrap(state_with_archive()).ok().unwrap();
+        read_only.read_only = true;
+        assert_eq!(status(check_choice(&Arc::new(read_only), 20, 100)), StatusCode::FORBIDDEN);
     }
 
     #[test]

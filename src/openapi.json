@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ntfy-dashboard API",
-    "version": "1.0.0",
-    "description": "Read-only API over Yauhen's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: what was delivered in the past and what is planned for upcoming days, with full nutrition, ingredients, allergens, prices, ratings, diets and orders.\n\nAll data comes from the dashboard's local archive, which syncs with NTFY every hour (see `archive.last_sync` in `/api/v1/status`; `POST /api/sync` forces a sync). NTFY itself forgets deliveries about 3 days after they happen, so older days exist only here.\n\nConventions: dates are `YYYY-MM-DD` in Polish local time (Europe/Warsaw); timestamps are RFC 3339 with offset. Weights are grams (`_g`), energy kcal, prices Polish złoty (`_pln`). Dish and meal names are in Polish. Each day normally has 5 meals (Śniadanie = breakfast, Obiad = lunch, Podwieczorek = afternoon snack, Kolacja = dinner, Przekąska = snack). Deliveries only happen on some weekdays, so days without a delivery are simply absent. No authentication.",
+    "version": "1.1.0",
+    "description": "API over Yauhen's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: what was delivered in the past and what is planned for upcoming days, with full nutrition, ingredients, allergens, prices, ratings, diets and orders.\n\nAll data comes from the dashboard's local archive, which syncs with NTFY every hour (see `archive.last_sync` in `/api/v1/status`; `POST /api/sync` forces a sync). NTFY itself forgets deliveries about 3 days after they happen, so older days exist only here.\n\nConventions: dates are `YYYY-MM-DD` in Polish local time (Europe/Warsaw); timestamps are RFC 3339 with offset. Weights are grams (`_g`), energy kcal, prices Polish złoty (`_pln`). Dish and meal names are in Polish. Each day normally has 5 meals (Śniadanie = breakfast, Obiad = lunch, Podwieczorek = afternoon snack, Kolacja = dinner, Przekąska = snack). Deliveries only happen on some weekdays, so days without a delivery are simply absent. Everything is read-only except choosing a dish for an upcoming meal (`POST /api/v1/meals/{id}/dish`), which changes the real NTFY order. The same operations are available as MCP tools at `/mcp` (Streamable HTTP). No authentication.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/OmoYauhen/ntfy-dashboard/blob/main/LICENSE"
@@ -283,12 +283,100 @@
           }
         }
       }
+    },
+    "/api/v1/choices": {
+      "get": {
+        "operationId": "listOpenChoices",
+        "summary": "Every upcoming meal whose dish can still be changed",
+        "description": "Per day: the change deadline, each meal's current dish, whether Yauhen chose it (`chosen_by_user: false` is the caterer's default) and how many options it has. Get the options themselves from `/api/v1/days/{date}`.",
+        "responses": {
+          "200": {
+            "description": "Open choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenChoices"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/meals/{id}/dish": {
+      "post": {
+        "operationId": "chooseDish",
+        "summary": "Choose the dish for an upcoming meal (changes the real NTFY order)",
+        "description": "`dish_id` must be the meal's current dish or one of its `alternatives`, and the day must still be changeable (`can_change`). Choosing the current dish confirms it as Yauhen's choice. The change is checked against NTFY's reply.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Meal id (`meals[].id`)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dish_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "dish_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The meal with its new dish",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChooseResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
     "responses": {
       "Error": {
-        "description": "Error. 400: bad parameter; 404: nothing there; 502: NTFY failed; 503: not connected to NTFY yet.",
+        "description": "Error. 400: bad parameter or dish not offered for the meal; 403: read-only mode; 404: nothing there; 409: the day can no longer be changed; 502: NTFY failed; 503: not connected to NTFY yet.",
         "content": {
           "application/json": {
             "schema": {
@@ -677,6 +765,24 @@
             ],
             "description": "Average rating of all NTFY customers (1-5)."
           },
+          "times_eaten": {
+            "type": "integer",
+            "description": "How many past days Yauhen got this dish (any calorie size)."
+          },
+          "last_eaten": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "your_avg_rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Yauhen's average rating of this dish, if he rated it."
+          },
           "image_url": {
             "type": [
               "string",
@@ -698,6 +804,9 @@
           "weight_g",
           "allergens",
           "ntfy_rating",
+          "times_eaten",
+          "last_eaten",
+          "your_avg_rating",
           "image_url"
         ]
       },
@@ -760,28 +869,6 @@
                   "null"
                 ],
                 "description": "Shared by the same dish in other calorie sizes."
-              },
-              "your_history": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "description": "Past days (any calorie size) on which Yauhen got this dish.",
-                "properties": {
-                  "times_eaten": {
-                    "type": "integer"
-                  },
-                  "last_eaten": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "your_avg_rating": {
-                    "type": [
-                      "number",
-                      "null"
-                    ]
-                  }
-                }
               }
             }
           }
@@ -939,6 +1026,161 @@
           "diets",
           "orders"
         ]
+      },
+      "OpenChoices": {
+        "type": "object",
+        "required": [
+          "days",
+          "meals_still_default"
+        ],
+        "properties": {
+          "meals_still_default": {
+            "type": "integer",
+            "description": "Changeable meals still holding the caterer's default."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "weekday",
+                "can_change_until",
+                "kcal",
+                "still_default",
+                "meals"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "weekday": {
+                  "type": "string"
+                },
+                "can_change_until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "kcal": {
+                  "type": "number"
+                },
+                "still_default": {
+                  "type": "integer"
+                },
+                "meals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "meal",
+                      "meal_key",
+                      "chosen_by_user",
+                      "dish",
+                      "options"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "meal": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "meal_key": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "chosen_by_user": {
+                        "type": "boolean"
+                      },
+                      "dish": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kcal": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        }
+                      },
+                      "options": {
+                        "type": "integer",
+                        "description": "Number of dishes the meal can be changed to."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ChooseResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "meal",
+          "chosen_by_user",
+          "previous_dish_id",
+          "dish"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "meal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "chosen_by_user": {
+            "type": "boolean"
+          },
+          "previous_dish_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dish": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Dish"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       }
     }
   }

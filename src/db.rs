@@ -92,6 +92,30 @@ pub struct ArchivedMeal {
     pub delivery: Value,
 }
 
+const MEAL_COLUMNS: &str = "SELECT date, meal_key, meal_name, position, product_id, user_selected, status, price, rating,
+    rating_comment, alternative_ids, delivery_diet_id, delivery_json, item_id FROM meals";
+
+fn archived_meal(r: &rusqlite::Row) -> rusqlite::Result<ArchivedMeal> {
+    let alternatives: Option<String> = r.get(10)?;
+    let delivery: String = r.get(12)?;
+    Ok(ArchivedMeal {
+        item_id: r.get(13)?,
+        date: r.get(0)?,
+        meal_key: r.get(1)?,
+        meal_name: r.get(2)?,
+        position: r.get(3)?,
+        product_id: r.get(4)?,
+        user_selected: r.get(5)?,
+        status: r.get(6)?,
+        price: r.get(7)?,
+        rating: r.get(8)?,
+        rating_comment: r.get(9)?,
+        alternative_ids: alternatives.and_then(|a| serde_json::from_str::<Vec<u64>>(&a).ok()).unwrap_or_default(),
+        delivery_diet_id: r.get(11)?,
+        delivery: serde_json::from_str(&delivery).unwrap_or(Value::Null),
+    })
+}
+
 /// What we know about the user's past with one dish (matched across calorie sizes).
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DishHistory {
@@ -306,34 +330,15 @@ impl Db {
     /// Archived meals (cancelled ones included) with `from <= date <= to`, by date and meal order.
     pub fn meals_between(&self, from: &str, to: &str) -> Result<Vec<ArchivedMeal>> {
         let conn = self.0.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT date, meal_key, meal_name, position, product_id, user_selected, status, price, rating,
-                    rating_comment, alternative_ids, delivery_diet_id, delivery_json, item_id
-             FROM meals WHERE date BETWEEN ?1 AND ?2 ORDER BY date, position, item_id",
-        )?;
-        let rows = stmt.query_map([from, to], |r| {
-            let alternatives: Option<String> = r.get(10)?;
-            let delivery: String = r.get(12)?;
-            Ok(ArchivedMeal {
-                item_id: r.get(13)?,
-                date: r.get(0)?,
-                meal_key: r.get(1)?,
-                meal_name: r.get(2)?,
-                position: r.get(3)?,
-                product_id: r.get(4)?,
-                user_selected: r.get(5)?,
-                status: r.get(6)?,
-                price: r.get(7)?,
-                rating: r.get(8)?,
-                rating_comment: r.get(9)?,
-                alternative_ids: alternatives
-                    .and_then(|a| serde_json::from_str::<Vec<u64>>(&a).ok())
-                    .unwrap_or_default(),
-                delivery_diet_id: r.get(11)?,
-                delivery: serde_json::from_str(&delivery).unwrap_or(Value::Null),
-            })
-        })?;
+        let mut stmt = conn.prepare(&format!("{MEAL_COLUMNS} WHERE date BETWEEN ?1 AND ?2 ORDER BY date, position, item_id"))?;
+        let rows = stmt.query_map([from, to], archived_meal)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One archived meal (delivery item) by id.
+    pub fn meal(&self, item_id: u64) -> Result<Option<ArchivedMeal>> {
+        let conn = self.0.lock().unwrap();
+        Ok(conn.query_row(&format!("{MEAL_COLUMNS} WHERE item_id = ?1"), [item_id], archived_meal).optional()?)
     }
 
     /// The delivery a meal (delivery item) belongs to.
@@ -484,6 +489,8 @@ mod tests {
         assert_eq!(products[&100]["name"], "Owsianka");
         assert_eq!(db.status().unwrap()["meals"], 1);
         assert_eq!(meals[0].item_id, 10);
+        assert_eq!(db.meal(10).unwrap().unwrap().alternative_ids, [100, 101]);
+        assert!(db.meal(99).unwrap().is_none());
         assert_eq!(db.delivery_of(10).unwrap(), Some(1));
         assert_eq!(db.delivery_of(99).unwrap(), None);
         db.record_rating(10, 4, Some("Pyszne")).unwrap();
