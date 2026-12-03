@@ -61,14 +61,16 @@ jobs:
         run: |
           set -euo pipefail
           bin="target/${TARGET}/release/${BIN}"
-          file "$bin"
-          file "$bin" | grep -Eq 'static(-pie)? linked'
-          # Demo mode needs no account; it should come up and serve the page.
-          NTFY_BIND=127.0.0.1:18080 "$bin" --demo &
-          pid=$!
-          for _ in $(seq 1 50); do curl -fsS -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.2; done
-          curl -fsS http://127.0.0.1:18080/ | grep -q '<title>NTFY meal planner</title>'
-          kill "$pid"
+          info="$(file "$bin")"
+          echo "$info"
+          grep -Eq 'static(-pie)? linked' <<< "$info"
+          # Without credentials it must start, read its configuration and refuse to run, with no
+          # network access and no login attempt against NTFY.
+          if out="$(env -i NTFY_DATA_DIR="$RUNNER_TEMP/ntfy" NTFY_IMAGE_CACHE="$RUNNER_TEMP/ntfy/images" "$bin" 2>&1)"; then
+            echo "expected a failure without credentials, got: $out"; exit 1
+          fi
+          echo "$out"
+          grep -q 'no NTFY credentials' <<< "$out"
 
       - name: Compute next version
         id: ver

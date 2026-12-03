@@ -17,13 +17,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Mutex;
 use zeroize::Zeroize;
 
-use model::Day;
 use orion::{Client, Credentials};
 
-const DEMO_DAYS: u64 = 7;
 const SYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Retry delays for the startup login: soon after network errors, but rarely after NTFY rejects
 /// the credentials, so a wrong password can't get the account locked.
@@ -34,11 +31,8 @@ const SYSTEMD_CREDENTIAL: &str = "ntfy-credentials";
 
 struct AppState {
     client: Client,
-    demo: bool,
     /// Live mode without writes: selecting a dish is refused instead of sent to NTFY.
     read_only: bool,
-    /// Demo mode keeps the menu and the selections in memory.
-    demo_days: Mutex<Option<Vec<Day>>>,
     /// Archive of the account, opened once the startup login succeeded.
     db: std::sync::Mutex<Option<Arc<db::Db>>>,
     account: std::sync::Mutex<Option<orion::Account>>,
@@ -89,35 +83,30 @@ impl IntoResponse for AppError {
 async fn main() -> Result<()> {
     // A missing .env is fine: the variables may come from the real environment.
     let _ = dotenvy::dotenv();
-    let demo = std::env::args().any(|a| a == "--demo") || std::env::var("NTFY_DEMO").is_ok_and(|v| v == "1");
     let read_only = std::env::var("NTFY_READONLY").is_ok_and(|v| v == "1");
     let data_dir = PathBuf::from(std::env::var("NTFY_DATA_DIR").unwrap_or_else(|_| ".".to_string()));
     std::fs::create_dir_all(&data_dir).with_context(|| format!("cannot create {}", data_dir.display()))?;
     let cache_dir = std::env::var("NTFY_IMAGE_CACHE").unwrap_or_else(|_| "cache/images".to_string());
     let images = images::ImageCache::new(&cache_dir).with_context(|| format!("cannot create image cache {cache_dir}"))?;
-    let creds = if demo { None } else { Some(load_credentials()?) };
+    let creds = load_credentials()?;
     let state = Arc::new(AppState {
         client: Client::new()?,
-        demo,
         read_only,
-        demo_days: Mutex::new(None),
         db: std::sync::Mutex::new(None),
         account: std::sync::Mutex::new(None),
         login_error: std::sync::Mutex::new(None),
         images,
     });
 
-    if let Some(creds) = creds {
-        // Log in, then archive everything hourly.
-        let state = state.clone();
-        tokio::spawn(async move {
-            connect(&state, creds, &data_dir).await;
-            loop {
-                sync_and_prefetch(&state).await;
-                tokio::time::sleep(SYNC_EVERY).await;
-            }
-        });
-    }
+    // Log in, then archive everything hourly.
+    let background = state.clone();
+    tokio::spawn(async move {
+        connect(&background, creds, &data_dir).await;
+        loop {
+            sync_and_prefetch(&background).await;
+            tokio::time::sleep(SYNC_EVERY).await;
+        }
+    });
 
     let app = Router::new()
         .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
@@ -150,7 +139,7 @@ async fn main() -> Result<()> {
 
     let bind = std::env::var("NTFY_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    let mode = if demo { " (demo)" } else if read_only { " (read-only)" } else { "" };
+    let mode = if read_only { " (read-only)" } else { "" };
     println!("ntfy-dashboard{mode} on http://{bind}");
     axum::serve(listener, app).await?;
     Ok(())
@@ -173,7 +162,7 @@ fn load_credentials() -> Result<Credentials> {
         (Ok(email), Ok(password)) => Ok(Credentials { email, password }),
         _ => anyhow::bail!(
             "no NTFY credentials: set the systemd credential {SYSTEMD_CREDENTIAL}, NTFY_CREDENTIALS_FILE, \
-             or NTFY_EMAIL and NTFY_PASSWORD (or run with --demo)"
+             or NTFY_EMAIL and NTFY_PASSWORD"
         ),
     }
 }
@@ -217,7 +206,7 @@ async fn connect(state: &AppState, creds: Credentials, data_dir: &std::path::Pat
 async fn session(State(state): State<Shared>) -> Json<serde_json::Value> {
     let name = state.account.lock().unwrap().as_ref().map(|a| a.first_name.clone());
     let error = state.login_error.lock().unwrap().clone();
-    Json(json!({ "demo": state.demo, "connected": name.is_some(), "name": name, "error": error }))
+    Json(json!({ "connected": name.is_some(), "name": name, "error": error }))
 }
 
 /// Opens `ntfy-<user id>.db`, adopting a pre-login `ntfy.db` if it belongs to this account.
@@ -232,9 +221,6 @@ fn open_archive(dir: &std::path::Path, user_id: u64) -> Result<db::Db> {
 }
 
 fn archive(state: &AppState) -> Result<Arc<db::Db>, AppError> {
-    if state.demo {
-        return Err(AppError::new(StatusCode::NOT_FOUND, "history is not available in demo mode"));
-    }
     state.db.lock().unwrap().clone().ok_or_else(|| {
         let reason = state.login_error.lock().unwrap().clone().unwrap_or_else(|| "still logging in".to_string());
         AppError::new(StatusCode::SERVICE_UNAVAILABLE, &format!("Not connected to NTFY yet: {reason}"))
@@ -253,39 +239,12 @@ async fn sync_and_prefetch(state: &AppState) {
 }
 
 async fn days(State(state): State<Shared>) -> Result<Json<serde_json::Value>, AppError> {
-    let days = if state.demo {
-        let mut cache = state.demo_days.lock().await;
-        if cache.is_none() {
-            let days = load_demo_days(&state.client).await?;
-            let ids = days.iter().flat_map(|d| &d.meals).flat_map(|m| &m.options).filter_map(|o| o.image.clone()).collect();
-            let background = state.clone();
-            tokio::spawn(async move { background.images.prefetch(&background.client, ids).await });
-            *cache = Some(days);
-        }
-        cache.clone().unwrap()
-    } else {
-        let db = archive(&state)?;
-        let today = today();
-        let data = state.client.deliveries(Some(&today), Some("TO-BE-REALIZED")).await?;
-        let mut days = model::days_from_deliveries(&data, chrono::Utc::now().fixed_offset());
-        db.store_deliveries(&data)?;
-        model::attach_history(&mut days, &db.dish_history(&yesterday())?);
-        days
-    };
-    Ok(Json(json!({ "demo": state.demo, "read_only": state.read_only && !state.demo, "days": days })))
-}
-
-async fn load_demo_days(client: &Client) -> Result<Vec<Day>> {
-    let start = chrono::Local::now().date_naive();
-    let dates: Vec<String> = (1..=DEMO_DAYS).map(|i| (start + chrono::Days::new(i)).to_string()).collect();
-    let menus = futures::future::join_all(dates.iter().map(|d| client.diet_menu(d))).await;
-    let mut days = vec![];
-    for (i, (date, menu)) in dates.iter().zip(menus).enumerate() {
-        if let Some(day) = model::demo_day_from_menu(date, &menu?, i as u64 + 1) {
-            days.push(day);
-        }
-    }
-    Ok(days)
+    let db = archive(&state)?;
+    let data = state.client.deliveries(Some(&today()), Some("TO-BE-REALIZED")).await?;
+    let mut days = model::days_from_deliveries(&data, chrono::Utc::now().fixed_offset());
+    db.store_deliveries(&data)?;
+    model::attach_history(&mut days, &db.dish_history(&yesterday())?);
+    Ok(Json(json!({ "read_only": state.read_only, "days": days })))
 }
 
 #[derive(Deserialize)]
@@ -297,18 +256,6 @@ struct SelectRequest {
 }
 
 async fn select(State(state): State<Shared>, Json(req): Json<SelectRequest>) -> Result<Json<serde_json::Value>, AppError> {
-    if state.demo {
-        let mut cache = state.demo_days.lock().await;
-        let meal = cache
-            .iter_mut()
-            .flatten()
-            .flat_map(|d| d.meals.iter_mut())
-            .find(|m| m.item_id == req.item_id)
-            .context("unknown meal")?;
-        meal.selected = Some(req.product_id);
-        meal.user_selected = true;
-        return Ok(Json(json!({ "ok": true })));
-    }
     if state.read_only {
         return Err(anyhow::anyhow!("read-only mode: changes are not sent to NTFY").into());
     }

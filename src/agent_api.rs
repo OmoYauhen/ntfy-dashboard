@@ -396,9 +396,7 @@ mod tests {
         })).unwrap();
         Arc::new(crate::AppState {
             client: crate::orion::Client::offline(),
-            demo: false,
             read_only: false,
-            demo_days: tokio::sync::Mutex::new(None),
             db: std::sync::Mutex::new(Some(Arc::new(db))),
             account: std::sync::Mutex::new(None),
             login_error: std::sync::Mutex::new(None),
@@ -469,9 +467,7 @@ mod real_archive {
         std::fs::create_dir_all(&out).unwrap();
         let state: Shared = Arc::new(crate::AppState {
             client: crate::orion::Client::offline(),
-            demo: false,
             read_only: false,
-            demo_days: tokio::sync::Mutex::new(None),
             db: std::sync::Mutex::new(Some(Arc::new(crate::db::Db::open(&path).unwrap()))),
             account: std::sync::Mutex::new(None),
             login_error: std::sync::Mutex::new(None),

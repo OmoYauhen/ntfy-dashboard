@@ -5,9 +5,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::Serialize;
 use serde_json::Value;
 
-/// Meals per day shown in the demo (the regular 5-meal plan, without the extra snack).
-const DEMO_MEALS: i64 = 5;
-const DEMO_OPTIONS: usize = 7;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Day {
@@ -194,66 +191,6 @@ pub fn days_from_deliveries(data: &Value, now: chrono::DateTime<chrono::FixedOff
     days
 }
 
-/// Builds a demo day from the public `GET diet-menu/{date}` response: for each meal, the
-/// dishes that the selectable ("… P") diets serve that day.
-pub fn demo_day_from_menu(date: &str, data: &Value, day_index: u64) -> Option<Day> {
-    let includes = &data["includes"];
-    let products = by_id(includes, "simple_products");
-    let meal_types = by_id(includes, "diet_variant_meal_types");
-    let diets = by_id(includes, "diets");
-    let selectable: HashSet<u64> = diets
-        .iter()
-        .filter(|(_, d)| d["name"].as_str().is_some_and(|n| n.ends_with(" P")))
-        .map(|(id, _)| *id)
-        .collect();
-
-    let mut results: Vec<&Value> = data["results"].as_array()?.iter().collect();
-    results.sort_by_key(|r| {
-        let diet = r["diet_id"].as_u64().and_then(|id| diets.get(&id));
-        diet.and_then(|d| d["position"].as_i64()).unwrap_or(i64::MAX)
-    });
-
-    let mut meals: BTreeMap<i64, Meal> = BTreeMap::new();
-    let mut seen: HashSet<(i64, u64)> = HashSet::new();
-    for r in results {
-        let diet_id = r["diet_id"].as_u64().unwrap_or_default();
-        if !selectable.is_empty() && !selectable.contains(&diet_id) {
-            continue;
-        }
-        let Some(mt) = r["diet_variant_meal_type_id"].as_u64().and_then(|id| meal_types.get(&id)).map(meal_type)
-        else {
-            continue;
-        };
-        if mt.position < 1 || mt.position > DEMO_MEALS {
-            continue;
-        }
-        let Some(product) = r["simple_product_id"].as_u64().and_then(|id| products.get(&id)) else { continue };
-        let configurable = r["configurable_product_id"].as_u64().unwrap_or_default();
-        let meal = meals.entry(mt.position).or_insert_with(|| Meal {
-            delivery_id: 0,
-            item_id: day_index * 100 + mt.position as u64,
-            key: mt.key,
-            name: mt.name,
-            position: mt.position,
-            selected: None,
-            user_selected: false,
-            options: vec![],
-        });
-        // The same dish is served in several calorie sizes; show it once.
-        if meal.options.len() < DEMO_OPTIONS && seen.insert((mt.position, configurable)) {
-            meal.options.push(dish(product));
-        }
-    }
-    if meals.is_empty() {
-        return None;
-    }
-    let mut meals: Vec<Meal> = meals.into_values().collect();
-    for meal in &mut meals {
-        meal.selected = meal.options.first().map(|d| d.id);
-    }
-    Some(Day { date: date.to_string(), change_deadline: None, editable: true, menu_from: None, meals })
-}
-
 /// Attaches the user's past with each dish, as recorded in the local archive.
 pub fn attach_history(days: &mut [Day], history: &HashMap<u64, crate::db::DishHistory>) {
     for dish in days.iter_mut().flat_map(|d| d.meals.iter_mut()).flat_map(|m| m.options.iter_mut()) {
@@ -287,20 +224,6 @@ mod tests {
 
     fn now() -> chrono::DateTime<chrono::FixedOffset> {
         chrono::DateTime::parse_from_rfc3339("2026-11-05T10:00:00+01:00").unwrap()
-    }
-
-    #[test]
-    fn demo_day_has_five_meals_of_distinct_dishes() {
-        let data: Value = serde_json::from_str(include_str!("../tests/fixtures/diet_menu.json")).unwrap();
-        let day = demo_day_from_menu("2026-11-08", &data, 1).unwrap();
-        let names: Vec<_> = day.meals.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["Śniadanie", "II Śniadanie", "Obiad", "Podwieczorek", "Kolacja"]);
-        for meal in &day.meals {
-            // Fixture has 3 selectable diets, the "MINI" diet must be excluded.
-            assert!((1..=3).contains(&meal.options.len()), "{}: {}", meal.name, meal.options.len());
-            assert_eq!(meal.selected, Some(meal.options[0].id));
-            assert!(meal.options.iter().all(|d| d.image.is_some() && !d.name.is_empty()));
-        }
     }
 
     #[test]

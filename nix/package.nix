@@ -10,7 +10,7 @@ rustPlatform.buildRustPackage {
   # Only what the build needs: local databases, the image cache and build output stay out.
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../src ../web ../tests ];
+    fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../src ../web ];
   };
   cargoLock.lockFile = ../Cargo.lock;
 

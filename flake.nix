@@ -14,7 +14,7 @@
         default = ntfy-dashboard;
       });
 
-      # `nix develop`, then `cargo run -- --demo` (no account needed) or `cargo run`.
+      # `nix develop`, then `cargo run` with NTFY_EMAIL/NTFY_PASSWORD (or a .env).
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
