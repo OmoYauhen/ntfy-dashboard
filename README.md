@@ -36,6 +36,9 @@ NTFY_EMAIL=… NTFY_PASSWORD=… nix run .
 
 Options (environment variables, or `.env`; see `.env.example`):
 - `NTFY_BIND` sets the listen address (default `127.0.0.1:8080`).
+- `NTFY_HOSTNAME` is the name clients use to reach the dashboard (default `ntfy.yauhen.io`; NixOS
+  option `hostName`). `/mcp` accepts browser requests from it, and absolute URLs use it when a
+  request has no `Host` header.
 - `NTFY_EMAIL` and `NTFY_PASSWORD`, or `NTFY_CREDENTIALS_FILE` (a file holding `email:password`), or the
   systemd credential `ntfy-credentials`: the NTFY account. Required.
 - `NTFY_READONLY=1` shows your real plan but refuses to send changes to NTFY.
@@ -106,7 +109,7 @@ checks that it starts (it must refuse to run without credentials) and publishes 
 Release with the next patch version (`.github/workflows/release.yml`). The binary runs on any x86_64
 Linux, NixOS included, with no dependencies.
 
-It runs at <http://ntfy.yauhen.io>: the NixOS module on a machine in a Tailscale tailnet, with nginx
+It runs at <http://ntfy.yauhen.io> (the default `hostName`): the NixOS module on a machine in a Tailscale tailnet, with nginx
 in front of it and a DNS name that resolves to that machine's tailnet address, so only the tailnet
 can reach the dashboard.
 
@@ -230,8 +233,9 @@ The same operations are available to MCP clients (Claude Code, Claude Desktop, O
 
 The server's instructions tell the agent to propose choices and ask before calling `choose_dish`,
 unless you asked for that exact change. Tool results leave out image URLs to save the model's
-context. Requests carrying a browser `Origin` from another site are rejected, so a web page can't
-drive the endpoint through your browser; agents send no `Origin`.
+context. Requests carrying a browser `Origin` from another site (anything but the request's own host or
+`NTFY_HOSTNAME`) are rejected, so a web page can't drive the endpoint through your browser; agents
+send no `Origin`.
 
 ```sh
 claude mcp add --transport http ntfy http://ntfy.yauhen.io/mcp     # Claude Code

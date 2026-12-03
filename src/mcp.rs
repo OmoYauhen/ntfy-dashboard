@@ -39,23 +39,24 @@ pub async fn get() -> Response {
 }
 
 /// A browser on another site must not be able to drive this unauthenticated endpoint (DNS
-/// rebinding): requests with an Origin must come from this host. Agents send no Origin.
-fn origin_allowed(headers: &HeaderMap) -> bool {
+/// rebinding): requests with an Origin must come from this host or the configured host name.
+/// Agents send no Origin.
+fn origin_allowed(headers: &HeaderMap, hostname: &str) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return true };
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let origin_host = origin.split("://").nth(1).unwrap_or(origin).trim_end_matches('/');
-    !host.is_empty() && origin_host.eq_ignore_ascii_case(host)
+    origin_host.eq_ignore_ascii_case(hostname) || (!host.is_empty() && origin_host.eq_ignore_ascii_case(host))
 }
 
 pub async fn post(State(state): State<Shared>, headers: HeaderMap, body: String) -> Response {
-    if !origin_allowed(&headers) {
+    if !origin_allowed(&headers, &state.hostname) {
         return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
     let message: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => return Json(error(Value::Null, -32700, &format!("parse error: {e}"))).into_response(),
     };
-    match handle(&state, &message, &agent_api::base_url(&headers)).await {
+    match handle(&state, &message, &agent_api::base_url(&headers, &state.hostname)).await {
         Some(reply) => Json(reply).into_response(),
         // Notifications and responses get no reply.
         None => StatusCode::ACCEPTED.into_response(),
@@ -312,17 +313,29 @@ mod tests {
 
     #[test]
     fn only_same_origin_browsers_are_allowed() {
-        let headers = |origin: Option<&str>| {
+        let host = crate::DEFAULT_HOSTNAME;
+        let headers = |host: &str, origin: Option<&str>| {
             let mut h = HeaderMap::new();
-            h.insert(header::HOST, "ntfy.yauhen.io".parse().unwrap());
+            h.insert(header::HOST, host.parse().unwrap());
             if let Some(o) = origin {
                 h.insert(header::ORIGIN, o.parse().unwrap());
             }
             h
         };
-        assert!(origin_allowed(&headers(None)), "agents send no Origin");
-        assert!(origin_allowed(&headers(Some("http://ntfy.yauhen.io"))));
-        assert!(!origin_allowed(&headers(Some("http://evil.example"))));
-        assert!(!origin_allowed(&headers(Some("http://ntfy.yauhen.io.evil.example"))));
+        assert!(origin_allowed(&headers(host, None), host), "agents send no Origin");
+        assert!(origin_allowed(&headers(host, Some(&format!("http://{host}"))), host));
+        assert!(!origin_allowed(&headers(host, Some("http://evil.example")), host));
+        assert!(!origin_allowed(&headers(host, Some(&format!("http://{host}.evil.example"))), host));
+        // Reached through another name (say, an IP): the configured host name is still accepted.
+        assert!(origin_allowed(&headers("100.64.0.1", Some(&format!("http://{host}"))), host));
+        assert!(origin_allowed(&headers("localhost:8080", Some("http://localhost:8080")), host));
+    }
+
+    #[test]
+    fn absolute_urls_fall_back_to_the_configured_host_name() {
+        assert_eq!(agent_api::base_url(&HeaderMap::new(), "meals.example"), "http://meals.example");
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "localhost:8080".parse().unwrap());
+        assert_eq!(agent_api::base_url(&h, "meals.example"), "http://localhost:8080");
     }
 }
