@@ -19,19 +19,19 @@ use crate::{AppError, Shared};
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS: &str = "\
-Yauhen's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: every delivered and planned meal, \
-the dish options for upcoming meals, nutrition, ingredients, allergens, prices, his ratings and how \
-often he had each dish. Dates are Europe/Warsaw (YYYY-MM-DD); weights in grams, energy in kcal, \
+The user's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: every delivered and planned meal, \
+the dish options for upcoming meals, nutrition, ingredients, allergens, prices, their ratings and how \
+often they had each dish. Dates are Europe/Warsaw (YYYY-MM-DD); weights in grams, energy in kcal, \
 prices in PLN. Dish and meal names are Polish (Śniadanie = breakfast, Obiad = lunch, Kolacja = \
 dinner, Podwieczorek = afternoon snack, Przekąska = snack).
 
 To help choose: call get_open_choices to see which meals can still be changed (and until when), \
 then get_day for a date to see every option with nutrition, allergens, NTFY customers' rating and \
-times_eaten / your_avg_rating (Yauhen's own history with the dish). get_stats shows his usual \
+times_eaten / your_avg_rating (the user's own history with the dish). get_stats shows their usual \
 intake and favourites. Meals marked chosen_by_user: false still hold the caterer's default.
 
-choose_dish changes his real order. Unless he asked for that exact change, propose the choices and \
-get his confirmation before calling it.";
+choose_dish changes the user's real order. Unless they asked for that exact change, propose the \
+choices and get their confirmation before calling it.";
 
 pub async fn get() -> Response {
     // No server-to-client stream: everything is answered in the POST response.
@@ -184,35 +184,35 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "get_open_choices",
             "title": "Meals that can still be changed",
-            "description": "Every upcoming meal whose dish can still be changed, per day: deadline (can_change_until), the current dish, whether Yauhen chose it (chosen_by_user: false means the caterer's default) and how many options there are. Use get_day for the options themselves.",
+            "description": "Every upcoming meal whose dish can still be changed, per day: deadline (can_change_until), the current dish, whether the user chose it (chosen_by_user: false means the caterer's default) and how many options there are. Use get_day for the options themselves.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only(),
         }),
         json!({
             "name": "get_day",
             "title": "One day with all dish options",
-            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and Yauhen's history (times_eaten, last_eaten, your_avg_rating); plus daily totals, change and rating deadlines. Works for past days too (what was eaten).",
+            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and the user's history (times_eaten, last_eaten, your_avg_rating); plus daily totals, change and rating deadlines. Works for past days too (what was eaten).",
             "inputSchema": { "type": "object", "properties": { "date": date }, "required": ["date"] },
             "annotations": read_only(),
         }),
         json!({
             "name": "get_meals",
             "title": "Meals in a date range",
-            "description": "Past and upcoming delivery days in a range (default: 7 days back to 14 ahead), each with its meals, dishes, nutrition, prices, Yauhen's ratings and daily totals. Without the dish options; use get_day for those.",
+            "description": "Past and upcoming delivery days in a range (default: 7 days back to 14 ahead), each with its meals, dishes, nutrition, prices, the user's ratings and daily totals. Without the dish options; use get_day for those.",
             "inputSchema": { "type": "object", "properties": { "from": date, "to": date } },
             "annotations": read_only(),
         }),
         json!({
             "name": "get_dish",
             "title": "Dish details",
-            "description": "Everything about one dish: full ingredient list (Polish, allergens in capitals), allergens and may-contain warning, all nutrients, weight, tags, NTFY rating and Yauhen's history with it.",
+            "description": "Everything about one dish: full ingredient list (Polish, allergens in capitals), allergens and may-contain warning, all nutrients, weight, tags, NTFY rating and the user's history with it.",
             "inputSchema": { "type": "object", "properties": { "dish_id": id("Dish id from get_day or get_meals.") }, "required": ["dish_id"] },
             "annotations": read_only(),
         }),
         json!({
             "name": "get_stats",
             "title": "Diet statistics",
-            "description": "Daily averages (kcal, protein, carbs, fat, fiber, sugar, salt, price), totals, how many meals Yauhen chose himself, his average rating and the most-eaten dishes over a range (default: everything archived up to today).",
+            "description": "Daily averages (kcal, protein, carbs, fat, fiber, sugar, salt, price), totals, how many meals the user chose themselves, their average rating and the most-eaten dishes over a range (default: everything archived up to today).",
             "inputSchema": { "type": "object", "properties": { "from": date, "to": date } },
             "annotations": read_only(),
         }),
@@ -226,7 +226,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "choose_dish",
             "title": "Choose a dish",
-            "description": "Changes the dish of one upcoming meal in Yauhen's real NTFY order. meal_id is a meal's id from get_day / get_open_choices; dish_id must be one of that meal's alternatives (choosing the current dish confirms it as his choice). Only possible before the day's can_change_until. Confirm with Yauhen first unless he asked for this exact change.",
+            "description": "Changes the dish of one upcoming meal in the user's real NTFY order. meal_id is a meal's id from get_day / get_open_choices; dish_id must be one of that meal's alternatives (choosing the current dish confirms it as their choice). Only possible before the day's can_change_until. Confirm with the user first unless they asked for this exact change.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "meal_id": id("The meal to change."), "dish_id": id("The dish to choose.") },
@@ -314,15 +314,15 @@ mod tests {
     fn only_same_origin_browsers_are_allowed() {
         let headers = |origin: Option<&str>| {
             let mut h = HeaderMap::new();
-            h.insert(header::HOST, "ntfy.yauhen.io".parse().unwrap());
+            h.insert(header::HOST, "ntfy.example.com".parse().unwrap());
             if let Some(o) = origin {
                 h.insert(header::ORIGIN, o.parse().unwrap());
             }
             h
         };
         assert!(origin_allowed(&headers(None)), "agents send no Origin");
-        assert!(origin_allowed(&headers(Some("http://ntfy.yauhen.io"))));
+        assert!(origin_allowed(&headers(Some("http://ntfy.example.com"))));
         assert!(!origin_allowed(&headers(Some("http://evil.example"))));
-        assert!(!origin_allowed(&headers(Some("http://ntfy.yauhen.io.evil.example"))));
+        assert!(!origin_allowed(&headers(Some("http://ntfy.example.com.evil.example"))));
     }
 }

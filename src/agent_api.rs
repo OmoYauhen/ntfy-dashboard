@@ -661,7 +661,7 @@ mod real_archive {
             images: crate::images::ImageCache::new(std::env::temp_dir().join("ntfy-dashboard-test-images")).unwrap(),
         });
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, "ntfy.yauhen.io".parse().unwrap());
+        headers.insert(header::HOST, "ntfy.example.com".parse().unwrap());
         let all = || RangeQuery { from: Some("2026-01-01".into()), to: Some("2026-12-31".into()), alternatives: true };
         let write = |name: &str, v: &Value| std::fs::write(out.join(name), serde_json::to_string_pretty(v).unwrap()).unwrap();
 

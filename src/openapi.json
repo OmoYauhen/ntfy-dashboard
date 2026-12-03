@@ -3,10 +3,10 @@
   "info": {
     "title": "ntfy-dashboard API",
     "version": "1.1.0",
-    "description": "API over Yauhen's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: what was delivered in the past and what is planned for upcoming days, with full nutrition, ingredients, allergens, prices, ratings, diets and orders.\n\nAll data comes from the dashboard's local archive, which syncs with NTFY every hour (see `archive.last_sync` in `/api/v1/status`; `POST /api/sync` forces a sync). NTFY itself forgets deliveries about 3 days after they happen, so older days exist only here.\n\nConventions: dates are `YYYY-MM-DD` in Polish local time (Europe/Warsaw); timestamps are RFC 3339 with offset. Weights are grams (`_g`), energy kcal, prices Polish złoty (`_pln`). Dish and meal names are in Polish. Each day normally has 5 meals (Śniadanie = breakfast, Obiad = lunch, Podwieczorek = afternoon snack, Kolacja = dinner, Przekąska = snack). Deliveries only happen on some weekdays, so days without a delivery are simply absent. Everything is read-only except choosing a dish for an upcoming meal (`POST /api/v1/meals/{id}/dish`), which changes the real NTFY order. The same operations are available as MCP tools at `/mcp` (Streamable HTTP). No authentication.",
+    "description": "API over the user's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: what was delivered in the past and what is planned for upcoming days, with full nutrition, ingredients, allergens, prices, ratings, diets and orders.\n\nAll data comes from the dashboard's local archive, which syncs with NTFY every hour (see `archive.last_sync` in `/api/v1/status`; `POST /api/sync` forces a sync). NTFY itself forgets deliveries about 3 days after they happen, so older days exist only here.\n\nConventions: dates are `YYYY-MM-DD` in Polish local time (Europe/Warsaw); timestamps are RFC 3339 with offset. Weights are grams (`_g`), energy kcal, prices Polish złoty (`_pln`). Dish and meal names are in Polish. Each day normally has 5 meals (Śniadanie = breakfast, Obiad = lunch, Podwieczorek = afternoon snack, Kolacja = dinner, Przekąska = snack). Deliveries only happen on some weekdays, so days without a delivery are simply absent. Everything is read-only except choosing a dish for an upcoming meal (`POST /api/v1/meals/{id}/dish`), which changes the real NTFY order. The same operations are available as MCP tools at `/mcp` (Streamable HTTP). No authentication.",
     "license": {
       "name": "MIT",
-      "url": "https://github.com/OmoYauhen/ntfy-dashboard/blob/main/LICENSE"
+      "url": "https://github.com/Omothe user/ntfy-dashboard/blob/main/LICENSE"
     }
   },
   "servers": [
@@ -157,7 +157,7 @@
     "/api/v1/dishes/{id}": {
       "get": {
         "operationId": "getDish",
-        "summary": "Full details of a dish: ingredients, allergens, all nutrients, tags, and how often Yauhen ate it",
+        "summary": "Full details of a dish: ingredients, allergens, all nutrients, tags, and how often the user ate it",
         "parameters": [
           {
             "name": "id",
@@ -288,7 +288,7 @@
       "get": {
         "operationId": "listOpenChoices",
         "summary": "Every upcoming meal whose dish can still be changed",
-        "description": "Per day: the change deadline, each meal's current dish, whether Yauhen chose it (`chosen_by_user: false` is the caterer's default) and how many options it has. Get the options themselves from `/api/v1/days/{date}`.",
+        "description": "Per day: the change deadline, each meal's current dish, whether the user chose it (`chosen_by_user: false` is the caterer's default) and how many options it has. Get the options themselves from `/api/v1/days/{date}`.",
         "responses": {
           "200": {
             "description": "Open choices",
@@ -310,7 +310,7 @@
       "post": {
         "operationId": "chooseDish",
         "summary": "Choose the dish for an upcoming meal (changes the real NTFY order)",
-        "description": "`dish_id` must be the meal's current dish or one of its `alternatives`, and the day must still be changeable (`can_change`). Choosing the current dish confirms it as Yauhen's choice. The change is checked against NTFY's reply.",
+        "description": "`dish_id` must be the meal's current dish or one of its `alternatives`, and the day must still be changeable (`can_change`). Choosing the current dish confirms it as the user's choice. The change is checked against NTFY's reply.",
         "parameters": [
           {
             "name": "id",
@@ -633,7 +633,7 @@
           },
           "chosen_by_user": {
             "type": "boolean",
-            "description": "True if Yauhen picked this dish; false if it's the caterer's default."
+            "description": "True if the user picked this dish; false if it's the caterer's default."
           },
           "diet_id": {
             "type": [
@@ -663,7 +663,7 @@
               "integer",
               "null"
             ],
-            "description": "Yauhen's rating (1-5) in the NTFY app, if given."
+            "description": "The user's rating (1-5) in the NTFY app, if given."
           },
           "your_comment": {
             "type": [
@@ -767,7 +767,7 @@
           },
           "times_eaten": {
             "type": "integer",
-            "description": "How many past days Yauhen got this dish (any calorie size)."
+            "description": "How many past days the user got this dish (any calorie size)."
           },
           "last_eaten": {
             "type": [
@@ -781,7 +781,7 @@
               "number",
               "null"
             ],
-            "description": "Yauhen's average rating of this dish, if he rated it."
+            "description": "The user's average rating of this dish, if they rated it."
           },
           "image_url": {
             "type": [
@@ -952,7 +952,7 @@
                 },
                 "name": {
                   "type": "string",
-                  "description": "Name Yauhen gave the diet."
+                  "description": "Name the user gave the diet."
                 },
                 "kcal": {
                   "type": "number",
