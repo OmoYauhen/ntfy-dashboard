@@ -314,15 +314,15 @@ mod tests {
     fn only_same_origin_browsers_are_allowed() {
         let headers = |origin: Option<&str>| {
             let mut h = HeaderMap::new();
-            h.insert(header::HOST, "ntfy.example.com".parse().unwrap());
+            h.insert(header::HOST, "ntfy.yauhen.io".parse().unwrap());
             if let Some(o) = origin {
                 h.insert(header::ORIGIN, o.parse().unwrap());
             }
             h
         };
         assert!(origin_allowed(&headers(None)), "agents send no Origin");
-        assert!(origin_allowed(&headers(Some("http://ntfy.example.com"))));
+        assert!(origin_allowed(&headers(Some("http://ntfy.yauhen.io"))));
         assert!(!origin_allowed(&headers(Some("http://evil.example"))));
-        assert!(!origin_allowed(&headers(Some("http://ntfy.example.com.evil.example"))));
+        assert!(!origin_allowed(&headers(Some("http://ntfy.yauhen.io.evil.example"))));
     }
 }
