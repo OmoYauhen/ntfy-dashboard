@@ -1,6 +1,7 @@
 mod agent_api;
 mod db;
 mod images;
+mod mcp;
 mod model;
 mod orion;
 
@@ -120,6 +121,10 @@ async fn main() -> Result<()> {
         .route("/api/v1/status", get(agent_api::status))
         .route("/api/v1/days", get(agent_api::days))
         .route("/api/v1/days/{date}", get(agent_api::day))
+        .route("/api/v1/choices", get(agent_api::choices))
+        .route("/api/v1/meals/{id}/dish", post(agent_api::choose))
+        // MCP server for assistants (same operations as /api/v1).
+        .route("/mcp", get(mcp::get).post(mcp::post))
         .route("/api/v1/dishes/{id}", get(agent_api::dish))
         .route("/api/v1/stats", get(agent_api::stats))
         .route("/api/v1/orders", get(agent_api::orders))
