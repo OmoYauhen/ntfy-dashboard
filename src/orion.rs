@@ -18,14 +18,6 @@ const DELIVERY_EXPANSIONS: &[&str] = &[
     "delivery_items.alternative_meals",
 ];
 
-const MENU_EXPANSIONS: &[&str] = &[
-    "diet_variant_meal_types",
-    "configurable_products",
-    "simple_products",
-    "diet_variant_meals",
-    "diets",
-];
-
 /// Login data, kept only in memory and wiped when dropped.
 #[derive(Clone, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct Credentials {
@@ -259,13 +251,6 @@ impl Client {
             bail!("NTFY did not store the rating (item now has rating {})", item["rating_value"]);
         }
         Ok(item)
-    }
-
-    /// Public menu of all diets for a day (`data` of the response).
-    pub async fn diet_menu(&self, date: &str) -> Result<Value> {
-        let query = [("expansions__in", MENU_EXPANSIONS.join(","))];
-        let value = Self::send_json(self.request(reqwest::Method::GET, &format!("diet-menu/{date}")).query(&query)).await?;
-        Ok(value["data"].clone())
     }
 
     pub async fn image(&self, id: &str, resolution: &str) -> Result<(String, bytes::Bytes)> {

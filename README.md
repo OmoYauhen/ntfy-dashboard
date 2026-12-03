@@ -12,7 +12,7 @@ Rust (axum) backend that talks to the NTFY API. Plain HTML/CSS/JS frontend, embe
 |---|---|
 | ![Planner: one row per meal, every option visible](docs/screenshots/planner.webp) | ![History: daily totals, averages and full details of every meal](docs/screenshots/history.webp) |
 
-The screenshots use demo data or NTFY's public menu; ratings, orders and diet names are made up.
+The screenshots use dishes from NTFY's public menu; ratings, orders and diet names are made up.
 
 ## Development
 
@@ -22,24 +22,22 @@ with a C compiler works (SQLite is built in).
 
 ```sh
 nix develop
-cargo run -- --demo        # no account needed: public menu, choices kept in memory
-NTFY_EMAIL=… NTFY_PASSWORD=… cargo run   # real account on http://127.0.0.1:8080
+NTFY_EMAIL=… NTFY_PASSWORD=… cargo run   # http://127.0.0.1:8080 (or put them in .env)
 cargo test
-cargo watch -x 'run -- --demo'
+cargo watch -x run
 ```
 
 Build or run the release package directly:
 
 ```sh
 nix build                  # ./result/bin/ntfy-dashboard
-nix run . -- --demo
+NTFY_EMAIL=… NTFY_PASSWORD=… nix run .
 ```
 
 Options (environment variables, or `.env`; see `.env.example`):
 - `NTFY_BIND` sets the listen address (default `127.0.0.1:8080`).
 - `NTFY_EMAIL` and `NTFY_PASSWORD`, or `NTFY_CREDENTIALS_FILE` (a file holding `email:password`), or the
-  systemd credential `ntfy-credentials`: the NTFY account. Required except in demo mode.
-- `NTFY_DEMO=1` is the same as `--demo`.
+  systemd credential `ntfy-credentials`: the NTFY account. Required.
 - `NTFY_READONLY=1` shows your real plan but refuses to send changes to NTFY.
 - `NTFY_DATA_DIR` sets where the per-account archives `ntfy-<user id>.db` live (default `.`).
 - `NTFY_IMAGE_CACHE` sets the photo cache directory (default `./cache/images`).
@@ -104,7 +102,7 @@ Without `package`, the module compiles the server from source with the host's ni
 ## Releases
 
 Every merge to `main` runs the tests, builds a fully static musl binary (the web UI is embedded),
-smoke-tests it in demo mode and publishes it as a GitHub Release with the next patch version
+checks that it starts (it must refuse to run without credentials) and publishes it as a GitHub Release with the next patch version
 (`.github/workflows/release.yml`). The binary runs on any x86_64 Linux, NixOS included, with no
 dependencies.
 

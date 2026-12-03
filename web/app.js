@@ -344,9 +344,8 @@ async function load({ refresh = false } = {}) {
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || resp.statusText);
     state.loadedAt = Date.now();
-    $("mode").hidden = !(data.demo || data.read_only);
-    $("mode").textContent = data.demo ? "demo" : "read-only";
-    $("history-link").hidden = data.demo;
+    $("mode").hidden = !data.read_only;
+    $("mode").textContent = "read-only";
 
     // First visit ever: treat what's already published as seen, so only later days show as new.
     if (!localStorage.getItem(SEEN_KEY)) data.days.forEach(markSeen);
