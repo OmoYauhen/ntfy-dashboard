@@ -6,7 +6,7 @@
     "description": "API over the user's meals from the Nice To Fit You (NTFY, ntfy.pl) catering: what was delivered in the past and what is planned for upcoming days, with full nutrition, ingredients, allergens, prices, ratings, diets and orders.\n\nAll data comes from the dashboard's local archive, which syncs with NTFY every hour (see `archive.last_sync` in `/api/v1/status`; `POST /api/sync` forces a sync). NTFY itself forgets deliveries about 3 days after they happen, so older days exist only here.\n\nConventions: dates are `YYYY-MM-DD` in Polish local time (Europe/Warsaw); timestamps are RFC 3339 with offset. Weights are grams (`_g`), energy kcal, prices Polish złoty (`_pln`). Dish and meal names are in Polish. Each day normally has 5 meals (Śniadanie = breakfast, Obiad = lunch, Podwieczorek = afternoon snack, Kolacja = dinner, Przekąska = snack). Deliveries only happen on some weekdays, so days without a delivery are simply absent. Everything is read-only except choosing a dish for an upcoming meal (`POST /api/v1/meals/{id}/dish`), which changes the real NTFY order. The same operations are available as MCP tools at `/mcp` (Streamable HTTP). No authentication.",
     "license": {
       "name": "MIT",
-      "url": "https://github.com/Omothe user/ntfy-dashboard/blob/main/LICENSE"
+      "url": "https://github.com/OmoYauhen/ntfy-dashboard/blob/main/LICENSE"
     }
   },
   "servers": [

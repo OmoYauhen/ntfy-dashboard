@@ -103,12 +103,12 @@ Without `package`, the module compiles the server from source with the host's ni
 
 Every merge to `main` runs the tests, builds a fully static musl binary (the web UI is embedded),
 checks that it starts (it must refuse to run without credentials) and publishes it as a GitHub
-Release with the next patch version (`.github/workflows/release.yml`). The binary runs on any x86_64 Linux, NixOS included, with no
-dependencies.
+Release with the next patch version (`.github/workflows/release.yml`). The binary runs on any x86_64
+Linux, NixOS included, with no dependencies.
 
-A typical deployment: the NixOS module on a machine in a private network (e.g. a Tailscale tailnet),
-nginx in front of it, and a DNS name that resolves to that machine's private address, so only the
-private network can reach the dashboard.
+It runs at <http://ntfy.yauhen.io>: the NixOS module on a machine in a Tailscale tailnet, with nginx
+in front of it and a DNS name that resolves to that machine's tailnet address, so only the tailnet
+can reach the dashboard.
 
 ## Access
 
@@ -203,7 +203,7 @@ it (`times_eaten`, `last_eaten`, `your_avg_rating`).
 | `POST /api/sync` | sync with NTFY now instead of waiting for the hourly sync |
 
 ```sh
-curl -s http://ntfy.example.com/api/v1/days/2026-11-12 | jq '.meals[] | {meal, dish: .dish.name, kcal: .dish.kcal}'
+curl -s http://ntfy.yauhen.io/api/v1/days/2026-11-12 | jq '.meals[] | {meal, dish: .dish.name, kcal: .dish.kcal}'
 ```
 
 Choosing is checked before anything is sent: the meal must exist, its day must still be open
@@ -234,7 +234,7 @@ context. Requests carrying a browser `Origin` from another site are rejected, so
 drive the endpoint through your browser; agents send no `Origin`.
 
 ```sh
-claude mcp add --transport http ntfy http://ntfy.example.com/mcp     # Claude Code
+claude mcp add --transport http ntfy http://ntfy.yauhen.io/mcp     # Claude Code
 ```
 
 ## Layout
