@@ -224,7 +224,7 @@ The same operations are available to MCP clients (Claude Code, Claude Desktop, O
 |---|---|
 | `get_status` | today, connection, archive range, last sync |
 | `get_open_choices` | meals that can still be changed, with deadlines and how many options each has |
-| `get_day` | one day with every option for each meal: nutrition, allergens, ratings, your history |
+| `get_day` | one day with every option for each meal: nutrition, allergens, ratings, your history; optionally one meal (`meal`) and options sorted by a nutrient or rating (`sort_by`, `ascending`) |
 | `get_meals` | past and upcoming days in a range |
 | `get_dish` | full details of one dish |
 | `get_stats` | averages, totals, favourites |
@@ -240,6 +240,14 @@ send no `Origin`.
 ```sh
 claude mcp add --transport http ntfy http://ntfy.yauhen.io/mcp     # Claude Code
 ```
+
+Small local models (say Qwen3-0.6B) get lost in a day's JSON, which is about 20 KB with every
+option. `/mcp?detail=brief` serves the same tools but answers in short text: one line per dish
+with its ids, main nutrients, NTFY rating and your history, and only the options of meals that can
+still be changed. Asked for "the lunch with the most protein", such a model calls
+`get_day {"date": …, "meal": "lunch", "sort_by": "protein"}` and only has to read the first line.
+Other tools answer with compact JSON, and a refused `choose_dish` starts with "Error, nothing was
+changed". Smarter models are better off with the full JSON at `/mcp`.
 
 ## Layout
 

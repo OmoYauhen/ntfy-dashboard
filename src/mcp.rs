@@ -1,11 +1,14 @@
 //! MCP server (Model Context Protocol, Streamable HTTP transport) at `/mcp`, so an assistant can
 //! look at past and upcoming meals and choose dishes. Stateless: every request is a single
 //! JSON-RPC message in a POST, answered with plain JSON (no SSE stream, no sessions). The tools call
-//! the same functions as the REST API in `agent_api.rs`.
+//! the same functions as the REST API in `agent_api.rs`. `/mcp?detail=brief` answers in short text
+//! for small models (see `brief`).
+
+mod brief;
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -27,11 +30,24 @@ dinner, Podwieczorek = afternoon snack, Przekąska = snack).
 
 To help choose: call get_open_choices to see which meals can still be changed (and until when), \
 then get_day for a date to see every option with nutrition, allergens, NTFY customers' rating and \
-times_eaten / your_avg_rating (the user's own history with the dish). get_stats shows their usual \
+times_eaten / your_avg_rating (the user's own history with the dish); get_day can narrow to one meal \
+and sort the options by a nutrient (sort_by), best first. get_stats shows their usual \
 intake and favourites. Meals marked chosen_by_user: false still hold the caterer's default.
 
 choose_dish changes the user's real order. Unless they asked for that exact change, propose the \
 choices and get their confirmation before calling it.";
+
+/// Added in brief mode, where results are text.
+const BRIEF_INSTRUCTIONS: &str = "\n\n\
+Results are short text. To compare dishes, call get_day with date, meal and sort_by (for example \
+sort_by \"protein\" for the most protein); the first option is then the best. Use the meal_id and \
+dish_id numbers exactly as written.";
+
+/// `?detail=brief` for short text results; the default is full JSON.
+#[derive(serde::Deserialize)]
+pub struct Detail {
+    detail: Option<String>,
+}
 
 pub async fn get() -> Response {
     // No server-to-client stream: everything is answered in the POST response.
@@ -48,15 +64,20 @@ fn origin_allowed(headers: &HeaderMap, hostname: &str) -> bool {
     origin_host.eq_ignore_ascii_case(hostname) || (!host.is_empty() && origin_host.eq_ignore_ascii_case(host))
 }
 
-pub async fn post(State(state): State<Shared>, headers: HeaderMap, body: String) -> Response {
+pub async fn post(State(state): State<Shared>, Query(q): Query<Detail>, headers: HeaderMap, body: String) -> Response {
     if !origin_allowed(&headers, &state.hostname) {
         return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
+    let brief = match q.detail.as_deref() {
+        None | Some("full") => false,
+        Some("brief") => true,
+        Some(other) => return (StatusCode::BAD_REQUEST, format!("detail must be brief or full, not {other:?}")).into_response(),
+    };
     let message: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => return Json(error(Value::Null, -32700, &format!("parse error: {e}"))).into_response(),
     };
-    match handle(&state, &message, &agent_api::base_url(&headers, &state.hostname)).await {
+    match handle(&state, &message, &agent_api::base_url(&headers, &state.hostname), brief).await {
         Some(reply) => Json(reply).into_response(),
         // Notifications and responses get no reply.
         None => StatusCode::ACCEPTED.into_response(),
@@ -67,8 +88,8 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-/// Handles one JSON-RPC message; `None` for notifications.
-pub async fn handle(state: &Shared, message: &Value, base: &str) -> Option<Value> {
+/// Handles one JSON-RPC message; `None` for notifications. `brief` answers tools in short text.
+pub async fn handle(state: &Shared, message: &Value, base: &str, brief: bool) -> Option<Value> {
     if message.is_array() {
         return Some(error(Value::Null, -32600, "batches are not supported"));
     }
@@ -85,7 +106,7 @@ pub async fn handle(state: &Shared, message: &Value, base: &str) -> Option<Value
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "ntfy-dashboard", "title": "NTFY meals", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
+                "instructions": if brief { format!("{INSTRUCTIONS}{BRIEF_INSTRUCTIONS}") } else { INSTRUCTIONS.to_string() },
             })
         }
         "ping" => json!({}),
@@ -96,7 +117,8 @@ pub async fn handle(state: &Shared, message: &Value, base: &str) -> Option<Value
                 return Some(error(id, -32602, &format!("unknown tool {name:?}")));
             }
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            tool_result(call(state, name, &args, base).await.map(without_images))
+            let result = call(state, name, &args, base).await.map(without_images);
+            if brief { tool_text(name, result.map(|v| brief::render(name, &v))) } else { tool_result(result) }
         }
         other => return Some(error(id, -32601, &format!("method not found: {other}"))),
     };
@@ -117,6 +139,17 @@ fn tool_result(result: Result<Value, AppError>) -> Value {
             "isError": true,
         }),
     }
+}
+
+/// Brief mode: the result as text only. Small models tend to report success whatever happened,
+/// so a failed change says plainly that nothing changed.
+fn tool_text(tool: &str, result: Result<String, AppError>) -> Value {
+    let (text, failed) = match result {
+        Ok(text) => (text, false),
+        Err(e) if tool == "choose_dish" => (format!("Error, nothing was changed: {:#}", e.error), true),
+        Err(e) => (format!("Error: {:#}", e.error), true),
+    };
+    json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
 }
 
 /// Image URLs are of no use to a language model and are a large part of each dish; leave them out.
@@ -156,7 +189,14 @@ async fn call(state: &Shared, name: &str, args: &Value, base: &str) -> Result<Va
         "get_day" => {
             let date = arg_str(args, "date")
                 .ok_or_else(|| AppError::new(StatusCode::BAD_REQUEST, "date (YYYY-MM-DD) is required"))?;
-            agent_api::day_json_for(state, &date, base)
+            let mut day = agent_api::day_json_for(state, &date, base)?;
+            if let Some(meal) = arg_str(args, "meal") {
+                only_meal(&mut day, &meal)?;
+            }
+            if let Some(by) = arg_str(args, "sort_by") {
+                sort_options(&mut day, &by, args["ascending"] == true)?;
+            }
+            Ok(day)
         }
         "get_meals" => agent_api::days_json(state, &range(), base),
         "get_dish" => agent_api::dish_json(state, arg_id(args, "dish_id")?, base),
@@ -165,6 +205,67 @@ async fn call(state: &Shared, name: &str, args: &Value, base: &str) -> Result<Va
         "choose_dish" => agent_api::choose_dish(state, arg_id(args, "meal_id")?, arg_id(args, "dish_id")?, base).await,
         _ => unreachable!("checked against tools()"),
     }
+}
+
+/// Keeps only one meal of a day, named by its key, English or Polish name ("lunch", "Obiad", "LUNCH").
+fn only_meal(day: &mut Value, wanted: &str) -> Result<(), AppError> {
+    let wanted = wanted.trim().to_lowercase();
+    let matches = |m: &Value| {
+        let key = m["meal_key"].as_str().unwrap_or_default();
+        let polish = m["meal"].as_str().unwrap_or_default().to_lowercase();
+        [key.to_lowercase(), brief::english(key).to_string(), polish.clone(), ascii_polish(&polish)].contains(&wanted)
+            || (key == "TEA" && wanted == "tea")
+    };
+    let meals = day["meals"].as_array_mut().expect("days have meals");
+    let names: Vec<String> = meals
+        .iter()
+        .map(|m| format!("{} ({})", m["meal"].as_str().unwrap_or_default(), brief::english(m["meal_key"].as_str().unwrap_or_default())))
+        .collect();
+    meals.retain(|m| matches(m));
+    if meals.is_empty() {
+        return Err(AppError::new(StatusCode::NOT_FOUND, &format!("no meal {wanted:?} on {}; meals are {}", day["date"], names.join(", "))));
+    }
+    Ok(())
+}
+
+fn ascii_polish(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'ą' => 'a', 'ć' => 'c', 'ę' => 'e', 'ł' => 'l', 'ń' => 'n', 'ó' => 'o', 'ś' => 's', 'ź' | 'ż' => 'z',
+            c => c,
+        })
+        .collect()
+}
+
+/// `sort_by` values and the dish field each sorts on.
+const SORT_FIELDS: &[(&str, &str)] = &[
+    ("protein", "protein_g"), ("kcal", "kcal"), ("carbs", "carb_g"), ("fat", "fat_g"), ("fiber", "fiber_g"),
+    ("sugar", "sugar_g"), ("salt", "salt_g"), ("rating", "ntfy_rating"), ("times_eaten", "times_eaten"),
+];
+
+/// Sorts every meal's options by a dish field, highest first unless `ascending`; dishes without
+/// the value go last. Records the order in `options_sorted_by` / `options_order`.
+fn sort_options(day: &mut Value, by: &str, ascending: bool) -> Result<(), AppError> {
+    let by = by.trim().to_lowercase();
+    let Some((name, field)) = SORT_FIELDS.iter().find(|(name, field)| **name == by || **field == by) else {
+        let names: Vec<&str> = SORT_FIELDS.iter().map(|(n, _)| *n).collect();
+        return Err(AppError::new(StatusCode::BAD_REQUEST, &format!("sort_by must be one of {}", names.join(", "))));
+    };
+    for meal in day["meals"].as_array_mut().into_iter().flatten() {
+        if let Some(options) = meal["alternatives"].as_array_mut() {
+            options.sort_by(|a, b| {
+                let (a, b) = (a[*field].as_f64(), b[*field].as_f64());
+                match (a, b) {
+                    (Some(a), Some(b)) if ascending => a.total_cmp(&b),
+                    (Some(a), Some(b)) => b.total_cmp(&a),
+                    (a, b) => b.is_some().cmp(&a.is_some()),
+                }
+            });
+        }
+    }
+    day["options_sorted_by"] = json!(field);
+    day["options_order"] = json!(format!("by {}, {} first", name.replace('_', " "), if ascending { "lowest" } else { "highest" }));
+    Ok(())
 }
 
 fn read_only() -> Value {
@@ -192,8 +293,25 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "get_day",
             "title": "One day with all dish options",
-            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and the user's history (times_eaten, last_eaten, your_avg_rating); plus daily totals, change and rating deadlines. Works for past days too (what was eaten).",
-            "inputSchema": { "type": "object", "properties": { "date": date }, "required": ["date"] },
+            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and the user's history (times_eaten, last_eaten, your_avg_rating); plus daily totals, change and rating deadlines. Works for past days too (what was eaten). Optionally only one meal, and options sorted by a nutrient.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "date": date,
+                    "meal": {
+                        "type": "string",
+                        "enum": ["breakfast", "lunch", "dinner", "afternoon snack", "snack"],
+                        "description": "Only this meal (Polish: Śniadanie, Obiad, Kolacja, Podwieczorek, Przekąska; those are accepted too).",
+                    },
+                    "sort_by": {
+                        "type": "string",
+                        "enum": SORT_FIELDS.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+                        "description": "Sort each meal's options by this, highest first (rating = NTFY customers' rating).",
+                    },
+                    "ascending": { "type": "boolean", "description": "With sort_by: lowest first (for example the lightest dish by kcal)." },
+                },
+                "required": ["date"],
+            },
             "annotations": read_only(),
         }),
         json!({
@@ -245,7 +363,7 @@ mod tests {
 
     async fn rpc(state: &Shared, method: &str, params: Value) -> Value {
         let msg = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
-        handle(state, &msg, "http://ntfy.test").await.unwrap()
+        handle(state, &msg, "http://ntfy.test", false).await.unwrap()
     }
 
     #[tokio::test]
@@ -301,12 +419,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_day_narrows_to_a_meal_and_sorts_options() {
+        let state = state_with_archive();
+        let day = |args: Value| {
+            let state = state.clone();
+            async move { rpc(&state, "tools/call", json!({ "name": "get_day", "arguments": args })).await["result"].clone() }
+        };
+        let names = |r: &Value| -> Vec<String> {
+            r["structuredContent"]["meals"][0]["alternatives"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect()
+        };
+        for meal in ["breakfast", "Śniadanie", "sniadanie", "BREAKFAST"] {
+            let r = day(json!({ "date": "2999-01-05", "meal": meal })).await;
+            assert_eq!(r["structuredContent"]["meals"].as_array().unwrap().len(), 1, "{meal}");
+        }
+        let missing = day(json!({ "date": "2999-01-05", "meal": "lunch" })).await;
+        assert_eq!(missing["isError"], true);
+        assert!(missing["content"][0]["text"].as_str().unwrap().contains("Śniadanie (breakfast)"));
+
+        let r = day(json!({ "date": "2999-01-05", "sort_by": "kcal" })).await;
+        assert_eq!(names(&r), ["Omlet", "Owsianka"]);
+        assert_eq!(r["structuredContent"]["options_order"], "by kcal, highest first");
+        let r = day(json!({ "date": "2999-01-05", "sort_by": "kcal", "ascending": true })).await;
+        assert_eq!(names(&r), ["Owsianka", "Omlet"]);
+        assert_eq!(day(json!({ "date": "2999-01-05", "sort_by": "colour" })).await["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn brief_mode_answers_in_text() {
+        let state = state_with_archive();
+        let call = |name: &str, args: Value| {
+            let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let state = state.clone();
+            async move { handle(&state, &msg, "http://ntfy.test", true).await.unwrap()["result"].clone() }
+        };
+        let r = call("get_day", json!({ "date": "2999-01-05", "meal": "breakfast", "sort_by": "kcal", "ascending": true })).await;
+        assert!(r.get("structuredContent").is_none());
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Sat 2999-01-05 (planned).\nDishes can be changed until 2999-01-03 16:00."), "{text}");
+        assert!(text.contains("Śniadanie (breakfast), meal_id 20:"), "{text}");
+        let options = text.split("Options, by kcal, lowest first:\n").nth(1).expect(text);
+        assert_eq!(
+            options,
+            "- dish_id 100: Owsianka | 350 kcal, protein 10 g, carbs 20 g, fat 5 g | user had it 1× (last 2020-01-02), rated it 5\n\
+             - dish_id 101 (current dish, caterer's default, not chosen by the user): Omlet | 400 kcal, protein 10 g, carbs 20 g, fat 5 g | user never had it"
+        );
+
+        let open = call("get_open_choices", json!({})).await;
+        let text = open["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("1 of them still hold the caterer's default dish."), "{text}");
+        assert!(text.contains("- Śniadanie (breakfast), meal_id 20: dish_id 101: Omlet (400 kcal) | caterer's default, not chosen by the user | 2 options"), "{text}");
+
+        let past = call("get_meals", json!({ "from": "2020-01-01", "to": "2020-01-03" })).await;
+        let text = past["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("- Śniadanie (breakfast), meal_id 10: dish_id 100: Owsianka (protein 10 g, 350 kcal, carbs 20 g, fat 5 g) | user's rating 5/5"), "{text}");
+        assert!(text.contains("- Obiad (lunch), meal_id 11: cancelled"), "{text}");
+
+        // Other tools: JSON without empty fields; errors stay errors.
+        let status = call("get_status", json!({})).await;
+        assert!(!status["content"][0]["text"].as_str().unwrap().contains("null"));
+        let refused = call("choose_dish", json!({ "meal_id": 20, "dish_id": 555 })).await;
+        assert_eq!(refused["isError"], true);
+        assert!(refused["content"][0]["text"].as_str().unwrap().starts_with("Error, nothing was changed: dish 555 is not an option"));
+
+        // A past day: the dish eaten and the user's rating, no options.
+        let past = call("get_day", json!({ "date": "2020-01-02" })).await;
+        let text = past["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Dish: dish_id 100: Owsianka | protein 10 g, 350 kcal, carbs 20 g, fat 5 g | chosen by the user.\nUser's rating: 5/5."), "{text}");
+        assert!(text.contains("Meals can be rated until 2999-01-01 00:00."), "{text}");
+        assert!(!text.contains("Options"), "{text}");
+
+        let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+        let r = handle(&state, &init, "", true).await.unwrap();
+        assert!(r["result"]["instructions"].as_str().unwrap().contains("Results are short text"));
+    }
+
+    #[tokio::test]
+    async fn detail_is_brief_or_full() {
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string();
+        let status = |detail: Option<&str>| {
+            let q = Detail { detail: detail.map(str::to_string) };
+            let (state, ping) = (state_with_archive(), ping.clone());
+            async move { post(State(state), Query(q), HeaderMap::new(), ping).await.status() }
+        };
+        assert_eq!(status(None).await, StatusCode::OK);
+        assert_eq!(status(Some("brief")).await, StatusCode::OK);
+        assert_eq!(status(Some("full")).await, StatusCode::OK);
+        assert_eq!(status(Some("short")).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn protocol_edges() {
         let state = state_with_archive();
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        assert!(handle(&state, &note, "").await.is_none(), "notifications get no reply");
+        assert!(handle(&state, &note, "", false).await.is_none(), "notifications get no reply");
         let batch = json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }]);
-        assert_eq!(handle(&state, &batch, "").await.unwrap()["error"]["code"], -32600);
+        assert_eq!(handle(&state, &batch, "", false).await.unwrap()["error"]["code"], -32600);
         assert_eq!(rpc(&state, "ping", json!({})).await["result"], json!({}));
         assert_eq!(rpc(&state, "resources/list", json!({})).await["error"]["code"], -32601);
     }
