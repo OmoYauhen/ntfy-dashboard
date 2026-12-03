@@ -30,8 +30,14 @@ const RETRY_AFTER_REJECTION: std::time::Duration = std::time::Duration::from_sec
 /// Name of the systemd credential (`LoadCredential[Encrypted]=`) holding `email:password`.
 const SYSTEMD_CREDENTIAL: &str = "ntfy-credentials";
 
+/// The name clients use to reach the dashboard, unless NTFY_HOSTNAME says otherwise.
+pub(crate) const DEFAULT_HOSTNAME: &str = "ntfy.yauhen.io";
+
 struct AppState {
     client: Client,
+    /// Public host name (NTFY_HOSTNAME): accepted as a browser Origin by /mcp, and used for absolute
+    /// URLs when a request carries no Host header.
+    hostname: String,
     /// Live mode without writes: selecting a dish is refused instead of sent to NTFY.
     read_only: bool,
     /// Archive of the account, opened once the startup login succeeded.
@@ -90,8 +96,14 @@ async fn main() -> Result<()> {
     let cache_dir = std::env::var("NTFY_IMAGE_CACHE").unwrap_or_else(|_| "cache/images".to_string());
     let images = images::ImageCache::new(&cache_dir).with_context(|| format!("cannot create image cache {cache_dir}"))?;
     let creds = load_credentials()?;
+    let hostname = std::env::var("NTFY_HOSTNAME").unwrap_or_else(|_| DEFAULT_HOSTNAME.to_string());
+    anyhow::ensure!(
+        !hostname.is_empty() && !hostname.contains(['/', ' ']),
+        "NTFY_HOSTNAME must be a host name (optionally with :port), got {hostname:?}"
+    );
     let state = Arc::new(AppState {
         client: Client::new()?,
+        hostname,
         read_only,
         db: std::sync::Mutex::new(None),
         account: std::sync::Mutex::new(None),
@@ -109,6 +121,7 @@ async fn main() -> Result<()> {
         }
     });
 
+    let public = state.hostname.clone();
     let app = Router::new()
         .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
         .route("/history", get(|| async { Html(include_str!("../web/history.html")) }))
@@ -145,7 +158,7 @@ async fn main() -> Result<()> {
     let bind = std::env::var("NTFY_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let mode = if read_only { " (read-only)" } else { "" };
-    println!("ntfy-dashboard{mode} on http://{bind}");
+    println!("ntfy-dashboard{mode} on http://{bind}, public address http://{public}");
     axum::serve(listener, app).await?;
     Ok(())
 }

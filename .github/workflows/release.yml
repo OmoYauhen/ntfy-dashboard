@@ -2,7 +2,7 @@ name: release
 
 # On every merge to main: run the tests, build a fully static musl binary (web UI embedded) and
 # publish it as a GitHub Release with an auto-incremented patch version (vMAJOR.MINOR.PATCH).
-# The static binary runs on NixOS as-is, so nixie installs the release asset directly instead of
+# The static binary runs on NixOS as-is, so a deployment can install the release asset directly instead of
 # compiling Rust on every deploy. Pull requests only run the tests.
 
 on:

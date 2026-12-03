@@ -26,6 +26,16 @@ in
       '';
     };
 
+    hostName = lib.mkOption {
+      type = lib.types.str;
+      default = "ntfy.yauhen.io";
+      example = "meals.example.org";
+      description = ''
+        The name clients use to reach the dashboard (NTFY_HOSTNAME). The MCP endpoint accepts browser
+        requests from it, and absolute URLs use it when a request has no Host header.
+      '';
+    };
+
     port = lib.mkOption {
       type = lib.types.port;
       default = 8440;
@@ -77,6 +87,7 @@ in
 
       environment = {
         NTFY_BIND = "${cfg.listenAddress}:${toString cfg.port}";
+        NTFY_HOSTNAME = cfg.hostName;
         NTFY_DATA_DIR = stateDir;
         NTFY_IMAGE_CACHE = "${stateDir}/cache/images";
       } // lib.optionalAttrs cfg.readOnly { NTFY_READONLY = "1"; };

@@ -67,10 +67,11 @@ fn range(q: &RangeQuery, default_from: NaiveDate, default_to: NaiveDate) -> Resu
     Ok((from, to))
 }
 
-/// Absolute base URL as the client sees it (behind nginx: Host + X-Forwarded-Proto).
-pub fn base_url(headers: &HeaderMap) -> String {
+/// Absolute base URL as the client sees it (behind nginx: Host + X-Forwarded-Proto), or the
+/// configured host name when the request has no Host header.
+pub fn base_url(headers: &HeaderMap, hostname: &str) -> String {
     let get = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let host = get(header::HOST).unwrap_or_else(|| "localhost".to_string());
+    let host = get(header::HOST).unwrap_or_else(|| hostname.to_string());
     let scheme = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
     format!("{scheme}://{host}")
 }
@@ -455,19 +456,19 @@ pub async fn status(State(state): State<Shared>) -> Result<Json<Value>, AppError
 }
 
 pub async fn days(State(state): State<Shared>, headers: HeaderMap, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
-    Ok(Json(days_json(&state, &q, &base_url(&headers))?))
+    Ok(Json(days_json(&state, &q, &base_url(&headers, &state.hostname))?))
 }
 
 pub async fn day(State(state): State<Shared>, headers: HeaderMap, Path(date): Path<String>) -> Result<Json<Value>, AppError> {
-    Ok(Json(day_json_for(&state, &date, &base_url(&headers))?))
+    Ok(Json(day_json_for(&state, &date, &base_url(&headers, &state.hostname))?))
 }
 
 pub async fn choices(State(state): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
-    Ok(Json(open_choices_json(&state, &base_url(&headers))?))
+    Ok(Json(open_choices_json(&state, &base_url(&headers, &state.hostname))?))
 }
 
 pub async fn dish(State(state): State<Shared>, headers: HeaderMap, Path(id): Path<u64>) -> Result<Json<Value>, AppError> {
-    Ok(Json(dish_json(&state, id, &base_url(&headers))?))
+    Ok(Json(dish_json(&state, id, &base_url(&headers, &state.hostname))?))
 }
 
 pub async fn stats(State(state): State<Shared>, Query(q): Query<RangeQuery>) -> Result<Json<Value>, AppError> {
@@ -489,7 +490,7 @@ pub async fn choose(
     Path(id): Path<u64>,
     Json(req): Json<ChooseRequest>,
 ) -> Result<Json<Value>, AppError> {
-    Ok(Json(choose_dish(&state, id, req.dish_id, &base_url(&headers)).await?))
+    Ok(Json(choose_dish(&state, id, req.dish_id, &base_url(&headers, &state.hostname)).await?))
 }
 
 #[cfg(test)]
@@ -543,6 +544,7 @@ pub(crate) mod tests {
         })).unwrap();
         Arc::new(crate::AppState {
             client: crate::orion::Client::offline(),
+            hostname: crate::DEFAULT_HOSTNAME.to_string(),
             read_only: false,
             db: std::sync::Mutex::new(Some(Arc::new(db))),
             account: std::sync::Mutex::new(None),
@@ -654,6 +656,7 @@ mod real_archive {
         std::fs::create_dir_all(&out).unwrap();
         let state: Shared = Arc::new(crate::AppState {
             client: crate::orion::Client::offline(),
+            hostname: crate::DEFAULT_HOSTNAME.to_string(),
             read_only: false,
             db: std::sync::Mutex::new(Some(Arc::new(crate::db::Db::open(&path).unwrap()))),
             account: std::sync::Mutex::new(None),
@@ -661,7 +664,7 @@ mod real_archive {
             images: crate::images::ImageCache::new(std::env::temp_dir().join("ntfy-dashboard-test-images")).unwrap(),
         });
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, "ntfy.yauhen.io".parse().unwrap());
+        headers.insert(header::HOST, crate::DEFAULT_HOSTNAME.parse().unwrap());
         let all = || RangeQuery { from: Some("2026-01-01".into()), to: Some("2026-12-31".into()), alternatives: true };
         let write = |name: &str, v: &Value| std::fs::write(out.join(name), serde_json::to_string_pretty(v).unwrap()).unwrap();
 
