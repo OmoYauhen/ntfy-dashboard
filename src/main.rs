@@ -328,7 +328,14 @@ async fn sync_archive(state: &AppState) -> Result<(db::SyncStats, Vec<String>)> 
     let db = state.db.lock().unwrap().clone().ok_or(orion::NotLoggedIn)?;
     let deliveries = state.client.deliveries(None, None).await?;
     let mut stats = db.store_deliveries(&deliveries)?;
-    stats.diets = db.store_diets(&state.client.delivery_diets().await?)?;
+    // users/{id}/delivery-diets is gone from API v3.0; the archive keeps the diets it already has.
+    stats.diets = match state.client.delivery_diets().await {
+        Ok(diets) => db.store_diets(&diets)?,
+        Err(e) => {
+            eprintln!("diet list unavailable, keeping the archived one: {e:#}");
+            0
+        }
+    };
     stats.orders = db.store_orders(&state.client.orders().await?)?;
     Ok((stats, images::product_image_ids(&deliveries)))
 }

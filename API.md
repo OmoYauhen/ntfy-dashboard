@@ -13,7 +13,7 @@ Reverse-engineered on 2026-11-05.
 
 ## Basics
 
-- Base URL: `https://orion-api.ntfy.pl/api/v2.0/` (some calls use `/api/v3.0/`).
+- Base URL: `https://orion-api.ntfy.pl/api/v3.0/`. Since about 2026-12-06 v2.0 only answers `sessions`; everything else there is 404 "No route found".
 - Every request needs `Trace-Id: <uuid4>` (400 without it) and `Api-Language: pl|en` (406 without it).
 - Auth: `Authorization: Bearer <token>`.
 - Response envelope: `{ trace_id, start_timestamp, end_timestamp, data | message, code, details }`.
@@ -26,10 +26,10 @@ Reverse-engineered on 2026-11-05.
 |---|---|---|
 | POST | `sessions` | `{email, password}` → `data.token`, `data.refresh_token`. The JWT payload has `id` (user id) and `first_name`. |
 | PATCH | `sessions` | `{refresh_token}` → new session. |
-| GET | `users/{uid}/deliveries` | Query: `date__gte`, `status__in=TO-BE-REALIZED`, `limit`, `offset`, `expansions__in=delivery_items,delivery_items.simple_products,delivery_items.diet_variant_meals,delivery_items.diet_variant_meals.diet_variant_meal_types,delivery_items.alternative_meals`. |
+| GET | `users/{uid}/deliveries` | Query: `date__gte` (required since v3.0), `status__in=TO-BE-REALIZED`, `limit`, `offset`, `expansions__in=delivery_items,delivery_items.simple_products,delivery_items.diet_variant_meals,delivery_items.diet_variant_meals.diet_variant_meal_types,delivery_items.alternative_meals`. |
 | PATCH | `users/{uid}/deliveries/{did}/items/{iid}` | **Swap the dish of one meal.** See below. |
 | GET | `diet-menu/{YYYY-MM-DD}` | Public. Whole menu of all diets for a day. `expansions__in=diet_variant_meal_types,configurable_products,simple_products,diet_variant_meals,diets`. |
-| GET | `images/{imageId}?resolution=MEDIUM` | Public, but needs the headers above. Resolutions seen: `MEDIUM`, `MEDIUM-V`, `V-MEDIUM-RETINA`. |
+| GET | `images/{imageId}.webp?resolution=MEDIUM` (v3.0: the `.webp` is required) | Public, but needs the headers above. Resolutions seen: `MEDIUM`, `MEDIUM-V`, `V-MEDIUM-RETINA`. |
 
 Other routes found in the bundle: `calendar-days/{from}/{to}`, `users/{uid}/delivery-diets`,
 `users/{uid}/deliveries/{did}/items-delete` (`{delivery_item_ids}`), `PATCH users/{uid}/deliveries`
@@ -71,7 +71,7 @@ returned `simple_product_id` equals the requested one, so a body the API ignores
   (`date__gte`, `date__lte`, `date`, `status__in=REALIZED`, `delivery_diet_id__in`, v3).
 - `GET users/{uid}/orders` returns all orders (prices and delivery dates only). There's no GET for a single
   order, and expansions are rejected.
-- `GET users/{uid}/delivery-diets` returns the diet subscriptions (`user_diet_name`, `kcal`, `delivery_days`).
+- `GET users/{uid}/delivery-diets` returned the diet subscriptions (`user_diet_name`, `kcal`, `delivery_days`). Removed in v3.0 (404); the sync skips it.
 - `GET diet-menu/{date}` still works for past dates, but it's the public menu, not what you got.
 
 ## Rating a meal (inferred, unconfirmed)

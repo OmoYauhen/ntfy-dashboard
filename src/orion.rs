@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-pub const BASE_URL: &str = "https://orion-api.ntfy.pl/api/v2.0/";
+// NTFY moved everything but `sessions` to v3.0 around 2026-12-06; v2.0 answers 404 "No route found".
+pub const BASE_URL: &str = "https://orion-api.ntfy.pl/api/v3.0/";
 
 /// Expansions the official client requests to get meal choices with each delivery.
 const DELIVERY_EXPANSIONS: &[&str] = &[
@@ -179,7 +180,12 @@ impl Client {
                 ("limit", PAGE.to_string()),
                 ("offset", (page * PAGE).to_string()),
             ];
-            query.extend(date_from.map(|d| ("date__gte", d.to_string())));
+            // v3.0 requires a date filter ("Pole \"date\" jest wymagane"). It never returns more than
+            // about three past days anyway, so "everything" is a week back.
+            let from = date_from.map(str::to_string).unwrap_or_else(|| {
+                (chrono::Local::now().date_naive() - chrono::Days::new(7)).to_string()
+            });
+            query.push(("date__gte", from));
             query.extend(status.map(|s| ("status__in", s.to_string())));
             let value = self
                 .authed(reqwest::Method::GET, |uid| format!("users/{uid}/deliveries"), |r| r.query(&query))
@@ -255,7 +261,8 @@ impl Client {
 
     pub async fn image(&self, id: &str, resolution: &str) -> Result<(String, bytes::Bytes)> {
         let resp = self
-            .request(reqwest::Method::GET, &format!("images/{id}"))
+            // v3.0 serves photos only with the extension: images/{id}.webp
+            .request(reqwest::Method::GET, &format!("images/{id}.webp"))
             .query(&[("resolution", resolution)])
             .send()
             .await?
