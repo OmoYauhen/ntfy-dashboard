@@ -120,7 +120,7 @@ fn dish_summary(p: &Value, ctx: &Ctx) -> Value {
         "times_eaten": history.map_or(0, |h| h.eaten),
         "last_eaten": history.and_then(|h| h.last_eaten.clone()),
         "your_avg_rating": history.and_then(|h| h.your_rating).map(|r| round(r, 1)),
-        "image_url": main_image(p).map(|id| format!("{}/img/{id}?r=MEDIUM-RETINA", ctx.base)),
+        "image_url": main_image(p).map(|id| format!("{}/img/{id}?r=LARGE", ctx.base)),
     })
 }
 
@@ -574,7 +574,7 @@ pub(crate) mod tests {
         assert_eq!(breakfast["meal"], "Śniadanie");
         assert_eq!(breakfast["dish"]["name"], "Owsianka");
         assert_eq!(breakfast["dish"]["allergens"][0], "Mleko");
-        assert_eq!(breakfast["dish"]["image_url"], "http://ntfy.test/img/100.jpg?r=MEDIUM-RETINA");
+        assert_eq!(breakfast["dish"]["image_url"], "http://ntfy.test/img/100.jpg?r=LARGE");
         assert_eq!(breakfast["your_rating"], 5);
 
         let future = &days[1];

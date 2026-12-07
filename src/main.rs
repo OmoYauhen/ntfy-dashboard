@@ -412,7 +412,7 @@ struct ImageQuery {
 }
 
 async fn image(State(state): State<Shared>, Path(id): Path<String>, Query(q): Query<ImageQuery>) -> Result<Response, AppError> {
-    let resolution = q.r.as_deref().unwrap_or(images::TILE_RESOLUTION);
+    let resolution = images::v3_resolution(q.r.as_deref().unwrap_or(images::TILE_RESOLUTION));
     let (content_type, bytes) = state.images.get(&state.client, &id, resolution).await?;
     Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string())], bytes).into_response())
 }
