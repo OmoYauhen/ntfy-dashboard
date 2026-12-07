@@ -12,6 +12,17 @@ use crate::orion::Client;
 
 /// Resolution used by the tiles; the details card asks for a sharper one on demand.
 pub const TILE_RESOLUTION: &str = "MEDIUM";
+
+/// NTFY API v3.0 serves only SMALL, MEDIUM, LARGE and X-LARGE (350/700/1050/1400 px wide) and
+/// answers 400 to anything else. Maps the v2.0 names that older pages and links still ask for.
+pub fn v3_resolution(resolution: &str) -> &str {
+    match resolution {
+        "MEDIUM-RETINA" | "V-MEDIUM-RETINA" => "LARGE",
+        "MEDIUM-V" => "MEDIUM",
+        other => other,
+    }
+}
+
 const PREFETCH_CONCURRENCY: usize = 6;
 
 pub struct ImageCache {
@@ -35,7 +46,7 @@ impl ImageCache {
     pub async fn get(&self, client: &Client, id: &str, resolution: &str) -> Result<(String, Bytes)> {
         let path = self.path(id, resolution).ok_or_else(|| anyhow::anyhow!("invalid image id"))?;
         if let Ok(bytes) = tokio::fs::read(&path).await {
-            return Ok((content_type(id).to_string(), bytes.into()));
+            return Ok((sniff_type(&bytes, id).to_string(), bytes.into()));
         }
         let (content_type, bytes) = client.image(id, resolution).await?;
         // Unique temp name: two requests for the same image may race.
@@ -57,6 +68,16 @@ impl ImageCache {
             .filter(|ok| std::future::ready(*ok))
             .count()
             .await
+    }
+}
+
+/// The type of a cached file. v3.0 ids have no extension, so look at the bytes first.
+fn sniff_type(bytes: &[u8], id: &str) -> &'static str {
+    match bytes {
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        _ => content_type(id),
     }
 }
 
@@ -107,5 +128,22 @@ mod tests {
             {"images": []}
         ]}});
         assert_eq!(product_image_ids(&data), ["a.jpg"]);
+    }
+
+    #[test]
+    fn sniffs_cached_image_type() {
+        assert_eq!(sniff_type(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "a"), "image/webp");
+        assert_eq!(sniff_type(b"\x89PNG\r\n", "a"), "image/png");
+        assert_eq!(sniff_type(b"\xff\xd8\xff\xe0", "a"), "image/jpeg");
+        assert_eq!(sniff_type(b"????", "a.gif"), "image/gif");
+    }
+
+    #[test]
+    fn maps_v2_resolutions_to_v3() {
+        assert_eq!(v3_resolution("MEDIUM-RETINA"), "LARGE");
+        assert_eq!(v3_resolution("V-MEDIUM-RETINA"), "LARGE");
+        assert_eq!(v3_resolution("MEDIUM-V"), "MEDIUM");
+        assert_eq!(v3_resolution("MEDIUM"), "MEDIUM");
+        assert_eq!(v3_resolution("X-LARGE"), "X-LARGE");
     }
 }

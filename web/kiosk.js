@@ -27,7 +27,7 @@ const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0
 const addDays = (date, n) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + n); return iso(d); };
 const fmtDate = (date, opts) => new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", opts);
 const today = () => state.status?.today || iso(new Date());
-const thumb = (dish) => dish?.image_url?.replace("r=MEDIUM-RETINA", "r=MEDIUM");
+const thumb = (dish) => dish?.image_url?.replace("r=LARGE", "r=MEDIUM");
 const num = (v, digits = 0) => (v == null ? "–" : Number(v).toFixed(digits).replace(/\.0+$/, ""));
 const mealsWithDish = (day) => day.meals.filter((m) => m.dish && m.status !== "CANCELED");
 

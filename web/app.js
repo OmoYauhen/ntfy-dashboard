@@ -151,7 +151,7 @@ function openZoom(day, meal, dish, anchor) {
   const img = el("img", { src: imageUrl(dish.image), alt: "" });
   const sharp = new Image();
   sharp.onload = () => { if (img.isConnected) img.src = sharp.src; };
-  sharp.src = imageUrl(dish.image, "MEDIUM-RETINA");
+  sharp.src = imageUrl(dish.image, "LARGE");
 
   let action = null;
   if (day.editable && selected && meal.user_selected) {
