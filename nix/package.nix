@@ -1,4 +1,4 @@
-{ lib, rustPlatform }:
+{ lib, rustPlatform, pkg-config, aws-lc, sqlite }:
 
 let
   cargo = lib.importTOML ../Cargo.toml;
@@ -13,6 +13,11 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../src ../web ];
   };
   cargoLock.lockFile = ../Cargo.lock;
+
+  # nixpkgs' cargo setup now makes -sys crates link system libraries instead of their vendored
+  # copies (AWS_LC_SYS_USE_SYSTEM=1, ...): rustls' crypto (aws-lc-sys) and rusqlite's SQLite.
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ aws-lc sqlite ];
 
   meta = {
     description = "At-a-glance meal picker and diet history for Nice To Fit You (ntfy.pl)";
