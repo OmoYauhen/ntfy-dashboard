@@ -133,6 +133,11 @@ reachable from a private network. The module listens on `127.0.0.1` by default.
 - Meal rows go main meals first: Śniadanie, Obiad, Kolacja, then the smaller ones (II Śniadanie,
   Podwieczorek, Przekąska). The kitchen screen uses the same order everywhere.
 - A solid green tile is your choice. A dashed tile is the caterer's default, which you haven't confirmed.
+- The meal name sits above its row of tiles. Tiles go in three groups with a gap between them: dishes
+  you had before (best rated by you first, then most often had), the other dishes, and dishes you marked
+  "not interested" (grayed out).
+- **Not interested** in the details card marks a dish (in every calorie size, on every day) so it moves to
+  the grayed group; **Interested again** undoes it. The mark is kept in the local archive, not sent to NTFY.
 - Tiles show NTFY's community rating (★). Dishes you had before (from your archive, any calorie size) get an
   amber frame and a `had 2×` badge.
 - The ⓘ button on a tile opens it as a bigger card (animated, with a slow photo pan) showing everything:
@@ -191,7 +196,7 @@ any 16:9 resolution, and never scrolls except in the rating list.
 A JSON API with no auth, for a personal assistant agent or for scripts. `GET /api` returns its
 OpenAPI 3.1 spec, with descriptions written for an LLM to read. All data comes from the local
 archive, so past days that NTFY no longer returns are included. Every dish carries your history with
-it (`times_eaten`, `last_eaten`, `your_avg_rating`).
+it (`times_eaten`, `last_eaten`, `your_avg_rating`) and whether you marked it `not_interested`.
 
 | Endpoint | What |
 |---|---|
@@ -213,7 +218,8 @@ Choosing is checked before anything is sent: the meal must exist, its day must s
 (`can_change`), and the dish must be one of the meal's options. The change is then checked against
 NTFY's reply and logged like a choice made in the planner. Rating meals goes through
 `POST /api/rate` (`{"item_id", "rating": 1-5, "comment"}`), which is used by the kitchen screen and
-is not part of `/api/v1`.
+is not part of `/api/v1`. The planner's "not interested" marks are set with `POST /api/not-interested`
+(`{"configurable_id", "value": true|false}`); `/api/v1` only reports them, as `not_interested` on each dish.
 
 ### MCP
 

@@ -4,7 +4,7 @@
 //! a dish for a meal that can still be changed. The MCP server (`mcp.rs`) exposes the same functions
 //! as tools.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -94,6 +94,8 @@ struct Ctx<'a> {
     base: &'a str,
     /// Past meals per configurable product (same dish, any calorie size).
     history: &'a HashMap<u64, DishHistory>,
+    /// Dishes (configurable ids) the user marked "not interested" in the planner.
+    not_interested: &'a HashSet<u64>,
 }
 
 /// Dishes eaten before today count as history.
@@ -103,7 +105,8 @@ fn dish_history(db: &crate::db::Db) -> Result<HashMap<u64, DishHistory>, AppErro
 
 /// The compact dish shape used in day listings, with the user's history of the dish.
 fn dish_summary(p: &Value, ctx: &Ctx) -> Value {
-    let history = p["default_configurable_product_id"].as_u64().and_then(|id| ctx.history.get(&id));
+    let configurable = p["default_configurable_product_id"].as_u64();
+    let history = configurable.and_then(|id| ctx.history.get(&id));
     json!({
         "id": p["id"],
         "name": p["name"],
@@ -120,6 +123,7 @@ fn dish_summary(p: &Value, ctx: &Ctx) -> Value {
         "times_eaten": history.map_or(0, |h| h.eaten),
         "last_eaten": history.and_then(|h| h.last_eaten.clone()),
         "your_avg_rating": history.and_then(|h| h.your_rating).map(|r| round(r, 1)),
+        "not_interested": configurable.is_some_and(|id| ctx.not_interested.contains(&id)),
         "image_url": main_image(p).map(|id| format!("{}/img/{id}?r=LARGE", ctx.base)),
     })
 }
@@ -229,7 +233,8 @@ fn load_days(state: &Shared, from: NaiveDate, to: NaiveDate, alternatives: bool,
     ids.dedup();
     let products = db.products(&ids)?;
     let history = dish_history(&db)?;
-    let ctx = Ctx { base, history: &history };
+    let not_interested = db.not_interested()?;
+    let ctx = Ctx { base, history: &history, not_interested: &not_interested };
     let mut by_date: BTreeMap<String, Vec<&ArchivedMeal>> = BTreeMap::new();
     for m in &meals {
         by_date.entry(m.date.clone()).or_default().push(m);
@@ -312,7 +317,8 @@ pub fn dish_json(state: &Shared, id: u64, base: &str) -> Result<Value, AppError>
     let db = archive(state)?;
     let p = db.products(&[id])?.remove(&id).ok_or_else(|| not_found(format!("no dish {id} in the archive")))?;
     let history = dish_history(&db)?;
-    let mut dish = dish_summary(&p, &Ctx { base, history: &history });
+    let not_interested = db.not_interested()?;
+    let mut dish = dish_summary(&p, &Ctx { base, history: &history, not_interested: &not_interested });
     let extra = json!({
         "kj": p["kj"],
         "saturated_fat_g": p["saturated_fat"],
@@ -439,13 +445,14 @@ pub async fn choose_dish(state: &Shared, meal_id: u64, dish_id: u64, base: &str)
     println!("chose dish {dish_id} for meal {meal_id} via the API");
     let dish = db.products(&[dish_id])?.remove(&dish_id);
     let history = dish_history(&db)?;
+    let not_interested = db.not_interested()?;
     Ok(json!({
         "id": meal_id,
         "date": meal.date,
         "meal": meal.meal_name,
         "chosen_by_user": true,
         "previous_dish_id": meal.product_id,
-        "dish": dish.map(|p| dish_summary(&p, &Ctx { base, history: &history })),
+        "dish": dish.map(|p| dish_summary(&p, &Ctx { base, history: &history, not_interested: &not_interested })),
     }))
 }
 
@@ -588,6 +595,17 @@ pub(crate) mod tests {
 
         let without = load_days(&state, from, to, false, "http://ntfy.test").unwrap();
         assert!(without[1]["meals"][0].get("alternatives").is_none());
+    }
+
+    #[test]
+    fn dishes_carry_the_not_interested_mark() {
+        let state = state_with_archive();
+        archive(&state).unwrap().set_not_interested(1010, true).unwrap(); // Omlet, by configurable id
+        let day = day_json_for(&state, "2999-01-05", "http://ntfy.test").unwrap();
+        let marks: Vec<_> = day["meals"][0]["alternatives"].as_array().unwrap().iter()
+            .map(|d| (d["name"].as_str().unwrap(), d["not_interested"].as_bool().unwrap())).collect();
+        assert!(marks.contains(&("Omlet", true)) && marks.contains(&("Owsianka", false)), "{marks:?}");
+        assert_eq!(dish_json(&state, 101, "http://ntfy.test").unwrap()["not_interested"], true);
     }
 
     #[test]

@@ -66,6 +66,9 @@ fn reputation(d: &Value) -> String {
     if d["ntfy_rating"].is_number() {
         parts.push(format!("NTFY rating {}", num(&d["ntfy_rating"])));
     }
+    if d["not_interested"] == true {
+        parts.push("user marked it NOT INTERESTED".into());
+    }
     match d["times_eaten"].as_u64() {
         Some(n) if n > 0 => {
             let mut had = format!("user had it {n}×");
@@ -221,6 +224,12 @@ mod tests {
         assert_eq!(num(&json!(42.2)), "42.2");
         assert_eq!(time(&json!("2026-12-05T16:00:00+01:00")), "2026-12-05 16:00");
         assert_eq!(compact(json!({ "a": null, "b": [], "c": { "d": null }, "e": 1 })), json!({ "e": 1 }));
+    }
+
+    #[test]
+    fn not_interested_dishes_are_called_out() {
+        assert!(reputation(&json!({ "times_eaten": 0, "not_interested": true })).contains("NOT INTERESTED"));
+        assert!(!reputation(&json!({ "times_eaten": 0, "not_interested": false })).contains("NOT INTERESTED"));
     }
 
     #[test]
