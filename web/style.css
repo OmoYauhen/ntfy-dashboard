@@ -88,15 +88,17 @@ main { padding: 10px 20px 24px; }
 .deadline.urgent { color: var(--warn); font-weight: 600; }
 
 .meal {
-  display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 12px;
+  display: block;
   padding: 6px 0;
   border-top: 1px solid var(--line);
 }
-.meal-label { padding-top: 4px; }
-.meal-label strong { display: block; font-size: 14px; }
+.meal-label { display: flex; align-items: baseline; gap: 8px; padding: 2px 0 4px; }
+.meal-label strong { font-size: 14px; }
 .meal-label span { font-size: 12px; color: var(--muted); }
+.tile.gap-before { margin-left: 18px; }
+.tile.not-interested { filter: grayscale(1); opacity: .5; }
+.tile.not-interested:hover { opacity: .85; }
+.zoom-skip { width: 100%; margin-top: 8px; padding: 8px 12px; font-size: 14px; color: var(--muted); background: transparent; }
 .meal.picked .meal-label strong::after { content: " ✓"; color: var(--accent); }
 
 .tiles {
@@ -150,7 +152,6 @@ main { padding: 10px 20px 24px; }
 
 @media (max-width: 900px) {
   :root { --img-h: 100px; }
-  .meal { grid-template-columns: 1fr; }
   .tiles { grid-template-columns: repeat(var(--cols, 7), 140px); overflow-x: auto; }
   header { flex-direction: column; align-items: stretch; gap: 8px; }
 }

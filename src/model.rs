@@ -56,6 +56,8 @@ pub struct Dish {
     pub tags: Vec<String>,
     /// Filled from the local archive: how often the user had this dish before.
     pub history: Option<crate::db::DishHistory>,
+    /// The user marked this dish "not interested" (filled from the local archive).
+    pub not_interested: bool,
 }
 
 fn by_id(includes: &Value, name: &str) -> HashMap<u64, Value> {
@@ -104,6 +106,7 @@ fn dish(product: &Value) -> Dish {
         may_contain: text("cross_allergen_label"),
         tags: tag_values("work_name_tags"),
         history: None,
+        not_interested: false,
     }
 }
 
@@ -198,6 +201,13 @@ pub fn attach_history(days: &mut [Day], history: &HashMap<u64, crate::db::DishHi
     }
 }
 
+/// Marks the dishes the user is not interested in.
+pub fn attach_not_interested(days: &mut [Day], ids: &std::collections::HashSet<u64>) {
+    for dish in days.iter_mut().flat_map(|d| d.meals.iter_mut()).flat_map(|m| m.options.iter_mut()) {
+        dish.not_interested = dish.configurable_id.is_some_and(|id| ids.contains(&id));
+    }
+}
+
 /// The API uses "YYYY-MM-DD HH:MM:SS" (Polish local time) or RFC 3339.
 pub(crate) fn parse_api_time(s: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     chrono::DateTime::parse_from_rfc3339(s).ok().or_else(|| {
@@ -262,6 +272,28 @@ mod tests {
         assert_eq!(lunch.options.iter().map(|d| d.id).collect::<Vec<_>>(), [100, 101, 102]);
         assert_eq!(lunch.selected, Some(100));
         assert!(day.meals[0].user_selected && !lunch.user_selected);
+        assert!(day.meals.iter().flat_map(|m| &m.options).all(|d| !d.not_interested));
+    }
+
+    #[test]
+    fn not_interested_is_attached_by_configurable_id() {
+        let data = json!({
+            "results": [{"id": 1, "date": "2026-11-07", "products_change_to": "2026-11-05 23:59:59"}],
+            "includes": {
+                "delivery_items": [{"id": 11, "delivery_id": 1, "simple_product_id": 100, "diet_variant_meal_id": 501}],
+                "alternative_meals": [{"delivery_item_id": 11, "simple_product_ids": [100, 101]}],
+                "simple_products": [
+                    {"id": 100, "name": "A", "default_configurable_product_id": 7},
+                    {"id": 101, "name": "B", "default_configurable_product_id": 8}
+                ],
+                "diet_variant_meals": [{"id": 501, "diet_variant_meal_type_id": 3}],
+                "diet_variant_meal_types": [{"id": 3, "position": 3, "meal_name": {"key": "LUNCH", "value": "Obiad"}}]
+            }
+        });
+        let mut days = days_from_deliveries(&data, now());
+        attach_not_interested(&mut days, &[7].into_iter().collect());
+        let flags: Vec<_> = days[0].meals[0].options.iter().map(|d| (d.id, d.not_interested)).collect();
+        assert_eq!(flags, [(100, true), (101, false)]);
     }
 
     #[test]

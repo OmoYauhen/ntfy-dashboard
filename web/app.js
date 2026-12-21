@@ -74,6 +74,21 @@ function renderDays() {
   );
 }
 
+/// Dishes in display order: chosen before (rated best first, then most often had), then the rest
+/// in NTFY's order, then "not interested". `gaps` are the indexes after which a spacer goes.
+function layoutOptions(meal) {
+  const group = (d) => (d.not_interested ? 2 : d.history ? 0 : 1);
+  const had = (d) => d.history?.eaten ?? 0;
+  const mine = (d) => d.history?.your_rating ?? -1;
+  const options = meal.options.map((d, i) => ({ d, i })).sort((a, b) =>
+    group(a.d) - group(b.d)
+    || (group(a.d) === 0 ? mine(b.d) - mine(a.d) || had(b.d) - had(a.d) : 0)
+    || a.i - b.i).map((x) => x.d);
+  const gaps = new Set();
+  options.forEach((d, i) => { if (i && group(d) !== group(options[i - 1])) gaps.add(i); });
+  return { options, gaps };
+}
+
 function facts(dish) {
   const parts = [];
   if (dish.kcal != null) parts.push(`${Math.round(dish.kcal)} kcal`);
@@ -92,12 +107,12 @@ function badges(dish) {
   );
 }
 
-function tile(day, meal, dish, index) {
+function tile(day, meal, dish, index, gapBefore = false) {
   const selected = meal.selected === dish.id;
   const node = el(
     "button",
     {
-      class: `tile${selected ? " selected" : ""}${selected && !meal.user_selected ? " default" : ""}${dish.history ? " eaten-before" : ""}`,
+      class: `tile${selected ? " selected" : ""}${selected && !meal.user_selected ? " default" : ""}${dish.history ? " eaten-before" : ""}${dish.not_interested ? " not-interested" : ""}${gapBefore ? " gap-before" : ""}`,
       title: dish.history ? `You had this dish ${dish.history.eaten}×, last on ${dish.history.last_eaten}` : null,
       // Not `disabled`: locked tiles must still open their details.
       "aria-disabled": String(!day.editable),
@@ -171,7 +186,11 @@ function openZoom(day, meal, dish, anchor) {
       selected && !meal.user_selected && day.editable ? el("p", { class: "hint" }, "Default dish, not chosen yet.") : null,
       dish.history ? el("p", { class: "hint" }, `You had it ${dish.history.eaten}×, last on ${dish.history.last_eaten}.`) : null),
     dishDetails(dish),
-    action ? el("div", { class: "zoom-foot" }, action) : null,
+    el("div", { class: "zoom-foot" }, action,
+      dish.configurable_id != null ? el("button", {
+        class: "action zoom-skip",
+        onclick: () => { closeZoom(true); setNotInterested(dish, !dish.not_interested); },
+      }, dish.not_interested ? "Interested again" : "Not interested") : null),
   ].filter(Boolean));
   card.className = [selected && "selected", selected && !meal.user_selected && "default", dish.history && "eaten-before"]
     .filter(Boolean).join(" ");
@@ -216,6 +235,27 @@ function closeZoom(fade = false) {
   zoom.hideTimer = setTimeout(() => { if (!zoom.anchor) card.hidden = true; }, ZOOM_MS);
 }
 
+/// Marks a dish (in all days and sizes) as not interesting and re-sorts.
+async function setNotInterested(dish, value) {
+  const apply = (v) => state.days.forEach((d) => d.meals.forEach((m) => m.options.forEach((o) => {
+    if (o.configurable_id === dish.configurable_id) o.not_interested = v;
+  })));
+  apply(value);
+  renderDay();
+  try {
+    const resp = await fetch("/api/not-interested", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ configurable_id: dish.configurable_id, value }),
+    });
+    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
+  } catch (err) {
+    apply(!value);
+    renderDay();
+    toast(`Could not save: ${err.message}`, true);
+  }
+}
+
 function renderDay() {
   const day = currentDay();
   $("prev").disabled = state.current === 0;
@@ -246,7 +286,9 @@ function renderDay() {
   $("day-kcal").textContent = kcal ? `${Math.round(kcal)} kcal` : "";
   $("keep-rest").hidden = !(day.editable && hasMenu(day) && !isPicked(day));
 
-  // One column per option of the largest meal, so every meal stays on a single row.
+  // One column per option of the largest meal so every meal stays on a single row.
+  const layouts = new Map(day.meals.map((m) => [m, layoutOptions(m)]));
+  const layout = (m) => layouts.get(m);
   $("meals").style.setProperty("--cols", Math.max(1, ...day.meals.map((m) => m.options.length)));
   $("meals").replaceChildren(
     ...day.meals.map((meal, i) =>
@@ -259,7 +301,8 @@ function renderDay() {
         el("div", { class: "meal-label" },
           el("strong", {}, meal.name || meal.key),
           el("span", {}, `${meal.options.length} options`)),
-        el("div", { class: "tiles" }, ...meal.options.map((dish, j) => tile(day, meal, dish, j))),
+        el("div", { class: "tiles" }, ...layout(meal).options.map((dish, j) =>
+          tile(day, meal, dish, j, layout(meal).gaps.has(j)))),
       ),
     ),
   );
@@ -439,8 +482,8 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
     state.row = Math.max(0, Math.min(day.meals.length - 1, state.row + (e.key === "ArrowUp" ? -1 : 1)));
     renderDay();
-  } else if (/^[1-9]$/.test(e.key) && meal?.options[Number(e.key) - 1]) {
-    choose(day, meal, meal.options[Number(e.key) - 1], null);
+  } else if (/^[1-9]$/.test(e.key) && layoutOptions(meal).options[Number(e.key) - 1]) {
+    choose(day, meal, layoutOptions(meal).options[Number(e.key) - 1], null);
   } else if (e.key === "Enter" && meal?.selected != null && !e.target.closest?.("button")) {
     choose(day, meal, meal.options.find((d) => d.id === meal.selected), null);
   } else return;
