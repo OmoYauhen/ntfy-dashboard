@@ -30,7 +30,8 @@ dinner, Podwieczorek = afternoon snack, Przekąska = snack).
 
 To help choose: call get_open_choices to see which meals can still be changed (and until when), \
 then get_day for a date to see every option with nutrition, allergens, NTFY customers' rating and \
-times_eaten / your_avg_rating (the user's own history with the dish); get_day can narrow to one meal \
+times_eaten / your_avg_rating (the user's own history with the dish) and not_interested (the user \
+marked the dish as one they don't want: don't suggest or choose it unless asked); get_day can narrow to one meal \
 and sort the options by a nutrient (sort_by), best first. get_stats shows their usual \
 intake and favourites. Meals marked chosen_by_user: false still hold the caterer's default.
 
@@ -293,7 +294,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "get_day",
             "title": "One day with all dish options",
-            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and the user's history (times_eaten, last_eaten, your_avg_rating); plus daily totals, change and rating deadlines. Works for past days too (what was eaten). Optionally only one meal, and options sorted by a nutrient.",
+            "description": "One delivery day: each meal's current dish and all dishes it can be changed to (alternatives), with nutrition, allergens, weight, NTFY customers' rating and the user's history (times_eaten, last_eaten, your_avg_rating) and not_interested mark; plus daily totals, change and rating deadlines. Works for past days too (what was eaten). Optionally only one meal, and options sorted by a nutrient.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
