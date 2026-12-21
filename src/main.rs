@@ -149,6 +149,7 @@ async fn main() -> Result<()> {
         .route("/api/export.csv", get(export_csv))
         .route("/api/select", post(select))
         .route("/api/rate", post(rate))
+        .route("/api/not-interested", post(not_interested))
         .route("/dashboard", get(|| async { Html(include_str!("../web/kiosk.html")) }))
         .route("/kiosk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], include_str!("../web/kiosk.js")) }))
         .route("/kiosk.css", get(|| async { ([(header::CONTENT_TYPE, "text/css")], include_str!("../web/kiosk.css")) }))
@@ -262,6 +263,7 @@ async fn days(State(state): State<Shared>) -> Result<Json<serde_json::Value>, Ap
     let mut days = model::days_from_deliveries(&data, chrono::Utc::now().fixed_offset());
     db.store_deliveries(&data)?;
     model::attach_history(&mut days, &db.dish_history(&yesterday())?);
+    model::attach_not_interested(&mut days, &db.not_interested()?);
     Ok(Json(json!({ "read_only": state.read_only, "days": days })))
 }
 
@@ -279,6 +281,18 @@ async fn select(State(state): State<Shared>, Json(req): Json<SelectRequest>) -> 
     }
     state.client.change_item(req.delivery_id, req.item_id, req.product_id).await?;
     archive(&state)?.record_selection(req.item_id, req.from_product_id, req.product_id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct NotInterestedRequest {
+    configurable_id: u64,
+    value: bool,
+}
+
+/// Marks a dish (in every calorie size) as not interesting, or clears the mark. Local only.
+async fn not_interested(State(state): State<Shared>, Json(req): Json<NotInterestedRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    archive(&state)?.set_not_interested(req.configurable_id, req.value)?;
     Ok(Json(json!({ "ok": true })))
 }
 

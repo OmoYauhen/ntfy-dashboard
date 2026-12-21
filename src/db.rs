@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS orders (
     json TEXT NOT NULL,
     last_seen TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS not_interested (
+    configurable_id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS selections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
@@ -261,6 +265,24 @@ impl Db {
             params![now(), meal.as_ref().map(|m| &m.0), item_id, meal.as_ref().and_then(|m| m.1.as_ref()), from, to],
         )?;
         conn.execute("UPDATE meals SET product_id = ?1, user_selected = 1 WHERE item_id = ?2", params![to, item_id])?;
+        Ok(())
+    }
+
+    /// Dishes (configurable ids) the user marked "not interested".
+    pub fn not_interested(&self) -> Result<std::collections::HashSet<u64>> {
+        let conn = self.0.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT configurable_id FROM not_interested")?;
+        let rows = stmt.query_map([], |r| r.get::<_, u64>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_not_interested(&self, configurable_id: u64, value: bool) -> Result<()> {
+        let conn = self.0.lock().unwrap();
+        if value {
+            conn.execute("INSERT OR REPLACE INTO not_interested (configurable_id, at) VALUES (?1, ?2)", params![configurable_id, now()])?;
+        } else {
+            conn.execute("DELETE FROM not_interested WHERE configurable_id = ?1", [configurable_id])?;
+        }
         Ok(())
     }
 
@@ -506,5 +528,17 @@ mod tests {
         let history = db.history("2026-11-05").unwrap();
         assert_eq!(history["selections"][0]["to_product"], 101);
         assert_eq!(history["selections"][0]["meal_name"], "Śniadanie");
+    }
+
+    #[test]
+    fn not_interested_marks_can_be_set_and_cleared() {
+        let db = Db::memory().unwrap();
+        assert!(db.not_interested().unwrap().is_empty());
+        db.set_not_interested(7, true).unwrap();
+        db.set_not_interested(7, true).unwrap();
+        db.set_not_interested(8, true).unwrap();
+        assert_eq!(db.not_interested().unwrap(), [7, 8].into_iter().collect());
+        db.set_not_interested(7, false).unwrap();
+        assert_eq!(db.not_interested().unwrap(), [8].into_iter().collect());
     }
 }
